@@ -684,91 +684,73 @@ class _PlanetScreenState extends State<PlanetScreen> {
     final isOwner = planet.owner == widget.player.faction;
 
     if (isOwner) {
-      return Card(
-        elevation: 0,
-        shape: RoundedRectangleBorder(
-          borderRadius: BorderRadius.circular(16),
-        ),
-        child: Padding(
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
+      // **Three separate panels, not one card with three sections in it.**
+      //
+      // This used to be a single `Card` wrapping an "Owned by" header, a
+      // two-up Transfers/Level Up row, and the Market — so with Modules on, the
+      // market quote sat inside the same box as the transfer rows, and the
+      // boundaries between three unrelated verbs were drawn by whitespace alone.
+      // A player reading "Transfers" could not tell where it ended and the market
+      // began, which is the same class of problem as the citadel-build panel being
+      // indistinguishable from a stat row.
+      //
+      // The faction header is **gone** rather than moved. It sat above Transfers
+      // and read as a label for the box below it, when it was in fact a fact about
+      // the world — and the world already says so twice, in the Status block and
+      // on the header row itself.
+      //
+      // Presentation only: every callback, gate and condition below is unchanged.
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          // Transfers and the level-up panel sit side by side on a wide screen and
+          // stack on a narrow one.
+          //
+          // Pre-existing overflow, found by rendering this screen at 430px rather
+          // than by reading it: two `Expanded` halves leave each panel ~198px,
+          // and a transfer row needs its 80px label, the stored/max readout, and
+          // two buttons. That overflowed by up to 84px. Same `LayoutBuilder`
+          // fallback the faction rankings screen uses for the same reason.
+          LayoutBuilder(
+            builder: (context, constraints) {
+              final transfers = _buildTransfersSection(planet, cs);
+              final levelUp = _buildLevelUpSection(planet, cs);
+              if (constraints.maxWidth < 560) {
+                return Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: [
+                    transfers,
+                    const SizedBox(height: 12),
+                    levelUp,
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Icon(Icons.flag_rounded,
-                      size: 18, color: Colors.green.shade400),
-                  const SizedBox(width: 8),
-                  // Flexible: the faction display name is the only variable
-                  // width part of this row, and at 430px it overflowed by
-                  // 153px. The icon stays natural and the name ellipsises, so
-                  // a long faction name can never push the header off-screen.
-                  Expanded(
-                    child: Text(
-                      'Owned by ${widget.player.faction.displayName}',
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        fontWeight: FontWeight.bold,
-                        fontSize: 14,
-                        color: Colors.green.shade400,
-                      ),
-                    ),
-                  ),
+                  Expanded(child: transfers),
+                  const SizedBox(width: 12),
+                  Expanded(child: levelUp),
                 ],
-              ),
-              const SizedBox(height: 16),
-              // Transfers and the level-up panel sit side by side on a wide
-              // screen and stack on a narrow one.
-              //
-              // Pre-existing overflow, found by rendering this screen at 430px
-              // rather than by reading it: two `Expanded` halves leave each
-              // panel ~198px, and a transfer row needs its 80px label, the
-              // stored/max readout, and two buttons. That overflowed by up to
-              // 84px. It is the same `LayoutBuilder` fallback the faction
-              // rankings screen uses for the same reason.
-              LayoutBuilder(
-                builder: (context, constraints) {
-                  final transfers = _buildTransfersSection(planet, cs);
-                  final levelUp = _buildLevelUpSection(planet, cs);
-                  if (constraints.maxWidth < 560) {
-                    return Column(
-                      crossAxisAlignment: CrossAxisAlignment.stretch,
-                      children: [
-                        transfers,
-                        const SizedBox(height: 12),
-                        levelUp,
-                      ],
-                    );
-                  }
-                  return Row(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Expanded(child: transfers),
-                      const SizedBox(width: 12),
-                      Expanded(child: levelUp),
-                    ],
-                  );
-                },
-              ),
-              // Bulk orders against live port markets. Gated, not disabled:
-              // with the Modules toggle off this whole block is absent.
-              if (widget.planetTradingEnabled) ...[
-                const SizedBox(height: 12),
-                PlanetMarketPanel(
-                  planet: planet,
-                  universe: _allSectors,
-                  credits: widget.player.credits,
-                  treasury: _buildTreasuryVault(planet, cs),
-                  onPlaceOrder: (type, dir, amount, insurance) =>
-                      _placeMarketOrder(type, dir, amount, planet, insurance),
-                  onCancelOrder: (orderId) =>
-                      _cancelMarketOrder(planet, orderId),
-                ),
-              ],
-            ],
+              );
+            },
           ),
-        ),
+          // Bulk orders against live port markets. Gated, not disabled: with the
+          // Modules toggle off this whole block is absent. Its own panel now, so
+          // enabling Modules visibly adds a section rather than extending one.
+          if (widget.planetTradingEnabled) ...[
+            const SizedBox(height: 12),
+            PlanetMarketPanel(
+              planet: planet,
+              universe: _allSectors,
+              credits: widget.player.credits,
+              treasury: _buildTreasuryVault(planet, cs),
+              onPlaceOrder: (type, dir, amount, insurance) =>
+                  _placeMarketOrder(type, dir, amount, planet, insurance),
+              onCancelOrder: (orderId) => _cancelMarketOrder(planet, orderId),
+            ),
+          ],
+        ],
       );
     }
 
@@ -1708,13 +1690,15 @@ class _PlanetScreenState extends State<PlanetScreen> {
   Widget _buildLevelUpSection(Planet planet, ColorScheme cs) {
     final cost = planet.levelUpCost;
     if (cost == null) {
-      return Text(
-        'MAX LEVEL — ${Planet.levelTitles.last}',
-        style: TextStyle(
-          fontWeight: FontWeight.bold,
-          color: Colors.amber.shade400,
-          fontSize: 13,
-          fontFamily: 'monospace',
+      return _panel(
+        Text(
+          'MAX LEVEL — ${Planet.levelTitles.last}',
+          style: TextStyle(
+            fontWeight: FontWeight.bold,
+            color: Colors.amber.shade400,
+            fontSize: 13,
+            fontFamily: 'monospace',
+          ),
         ),
       );
     }
@@ -1723,12 +1707,12 @@ class _PlanetScreenState extends State<PlanetScreen> {
     // describe work that has already been paid for, so showing them again next
     // to a progress bar would invite the player to think they still had a choice.
     if (planet.isUnderConstruction) {
-      return PlanetConstructionPanel(planet: planet, cs: cs);
+      return _panel(PlanetConstructionPanel(planet: planet, cs: cs));
     }
 
     final canLevel = planet.canStartConstruction;
 
-    return Column(
+    return _panel(Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         Row(
@@ -1803,8 +1787,29 @@ class _PlanetScreenState extends State<PlanetScreen> {
           ),
         ),
       ],
-    );
+    ));
   }
+
+  /// The shared panel chrome for a Planet-screen section.
+  ///
+  /// Matches what [_buildTransfersSection] and `PlanetMarketPanel` build by hand,
+  /// so the three read as the same kind of box rather than two that happen to
+  /// match.
+  ///
+  /// Added because the section split left this one behind: `_buildLevelUpSection`
+  /// returned a bare `Column` because it had been relying on the outer `Card` that
+  /// wrapped all three sections. Removing that card to give each section its own
+  /// left the levelling gate and the build progress bar rendering as loose widgets
+  /// on the page background — and **the full suite passed**, because nothing
+  /// asserted the structure. `test/planet_panel_layout_test.dart` now does.
+  static Widget _panel(Widget child) => Card(
+        elevation: 0,
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: child,
+        ),
+      );
 
   /// Quick "what do I get" preview, shown under the level-up button.
   ///
