@@ -106,7 +106,7 @@ void main() {
 
     // Positive first, so the absence check below has a subject that exists.
     final transfers = cardAround(tester, 'Transfers');
-    final levelling = cardAround(tester, 'Level Up');
+    final levelling = cardAround(tester, 'Citadel Advancement');
     final market = cardAround(tester, 'Market');
 
     // The property itself: not one box with three headings in it.
@@ -147,5 +147,105 @@ void main() {
     expect(tester.takeException(), isNull,
         reason: 'no RenderFlex overflow at phone width');
     expect(find.text('Transfers'), findsOneWidget);
+    expect(find.text('Citadel Advancement'), findsOneWidget);
+  });
+
+  group('the two panels that needed naming', () {
+    // Both of these were anonymous. The levelling section had no heading at all
+    // and the Colony card was called just `Colony`, so on a screen with three
+    // panels a reader had no way to tell what the second box was for -- and
+    // "Level Up" was both the panel's only label *and* its button, so the section
+    // and the action had the same name.
+    testWidgets('the levelling panel names itself, and keeps its button',
+        (tester) async {
+      await pumpScreen(tester);
+
+      // Both present, and distinct: the title is a heading, `Level Up` is the
+      // control that spends the resources. Collapsing them would leave the panel
+      // labelled by its own action.
+      expect(find.text('Citadel Advancement'), findsOneWidget);
+      expect(find.text('Level Up'), findsOneWidget);
+    });
+
+    testWidgets('the colony card is Colony Information', (tester) async {
+      await pumpScreen(tester);
+      expect(find.text('Colony Information'), findsOneWidget);
+
+      // **No absence check here, deliberately.** `Colony` is also the name of
+      // Citadel tier 3, and this screen shows the current tier's name in the
+      // levelling header -- so `find.text('Colony')` matches a legitimate string
+      // and asserting it findsNothing would be asserting something false. The
+      // first version of this test did exactly that. The positive assertion is
+      // the whole contract: the card's heading is `Colony Information`.
+    });
+
+    testWidgets('the levelling title survives a build in progress',
+        (tester) async {
+      // A title that disappears when the world starts building is worse than no
+      // title: the layout jumps and the player loses their place. The build
+      // panel replaces the gate rows, so this is the branch most at risk.
+      final world = ownedWorld()..startConstruction();
+      store = FaithfulUniverse([
+        Sector(
+            id: 7,
+            name: 'Kronos Reach',
+            x: 0,
+            y: 0,
+            warpRoutes: const [],
+            planets: [world])
+      ]);
+      UniverseStorage.instanceForTest = store;
+      tester.view.physicalSize = const Size(1400, 3200);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: PlanetScreen(
+          key: UniqueKey(),
+          player: pilot(),
+          onPlayerUpdate: (_) {},
+          planetTradingEnabled: true,
+        ),
+      ));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+
+      expect(find.text('Citadel Advancement'), findsOneWidget,
+          reason: 'the heading must not vanish with the state behind it');
+      expect(
+          find.byKey(const ValueKey('planet-construction-bar')), findsOneWidget,
+          reason: 'precondition: the build panel really is showing');
+    });
+
+    testWidgets('and at maximum level', (tester) async {
+      final world = ownedWorld()..level = 6;
+      store = FaithfulUniverse([
+        Sector(
+            id: 7,
+            name: 'Kronos Reach',
+            x: 0,
+            y: 0,
+            warpRoutes: const [],
+            planets: [world])
+      ]);
+      UniverseStorage.instanceForTest = store;
+      tester.view.physicalSize = const Size(1400, 3200);
+      tester.view.devicePixelRatio = 1.0;
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: PlanetScreen(
+          key: UniqueKey(),
+          player: pilot(),
+          onPlayerUpdate: (_) {},
+          planetTradingEnabled: true,
+        ),
+      ));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+
+      expect(find.text('Citadel Advancement'), findsOneWidget);
+      expect(find.textContaining('MAX LEVEL'), findsOneWidget);
+    });
   });
 }

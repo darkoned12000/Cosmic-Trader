@@ -411,7 +411,7 @@ class PlanetColonyCard extends StatelessWidget {
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Colony',
+              'Colony Information',
               style: Theme.of(context)
                   .textTheme
                   .titleSmall

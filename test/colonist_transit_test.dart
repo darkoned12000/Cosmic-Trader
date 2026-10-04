@@ -113,7 +113,7 @@ void main() {
   group('the colonists allocation panel is not gated on population', () {
     testWidgets('renders on a world with zero colonists', (tester) async {
       await pump(tester, target());
-      expect(find.text('Colony'), findsOneWidget,
+      expect(find.text('Colony Information'), findsOneWidget,
           reason: 'an empty colony must read as empty, not as a broken panel');
       expect(find.text('Recruit'), findsOneWidget);
       // and it says so, rather than silently showing zeros as if it were a bug

@@ -449,7 +449,22 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.text('Outpost -> Settlement'), findsOneWidget);
-      expect(find.textContaining('Citadel'), findsNothing);
+
+      // **Scoped to the dialog.** This was a bare `find.textContaining`, which
+      // searches the whole tree -- correct only while nothing else on the page
+      // contained the word. The panel is now titled `Citadel Advancement`, so the
+      // assertion went red on the *title behind the popup* while the popup was
+      // behaving exactly as designed. The subject is the dialog's contents, so
+      // that is what has to be searched -- the same family as a finder that is
+      // unique by accident.
+      expect(
+          find.descendant(
+            of: find.byType(AlertDialog),
+            matching: find.textContaining('Citadel'),
+          ),
+          findsNothing,
+          reason: 'the preview names the next tier only; a six-row table would '
+              'duplicate the Planet Guide');
     });
 
     testWidgets('shows the benefit as a before -> after delta', (tester) async {

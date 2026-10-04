@@ -1690,7 +1690,8 @@ class _PlanetScreenState extends State<PlanetScreen> {
   Widget _buildLevelUpSection(Planet planet, ColorScheme cs) {
     final cost = planet.levelUpCost;
     if (cost == null) {
-      return _panel(
+      return _titledPanel(
+        'Citadel Advancement',
         Text(
           'MAX LEVEL — ${Planet.levelTitles.last}',
           style: TextStyle(
@@ -1707,87 +1708,90 @@ class _PlanetScreenState extends State<PlanetScreen> {
     // describe work that has already been paid for, so showing them again next
     // to a progress bar would invite the player to think they still had a choice.
     if (planet.isUnderConstruction) {
-      return _panel(PlanetConstructionPanel(planet: planet, cs: cs));
+      return _titledPanel('Citadel Advancement',
+          PlanetConstructionPanel(planet: planet, cs: cs));
     }
 
     final canLevel = planet.canStartConstruction;
 
-    return _panel(Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Row(
+    return _titledPanel(
+        'Citadel Advancement',
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            // **Both sides flex.** This is the fourth instance of the same bug
-            // on this screen: two natural-width `Text`s in a `Row` overflow as
-            // soon as either gets long, and `"Level 3 → 4  "` beside
-            // `"Fortified Colony"` is over by 23px at 430px. It never showed up
-            // before because the level-up header only renders for a world that
-            // is *not* already building — which is most of the time, so this was
-            // live, not latent. Found by asserting no overflow at phone width
-            // with the resource figures, not by looking at the header.
-            Flexible(
-              child: Text(
-                'Level ${planet.level} → ${planet.level + 1}  ',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontWeight: FontWeight.bold,
-                  fontSize: 14,
-                  color: Colors.amber.shade400,
+            Row(
+              children: [
+                // **Both sides flex.** This is the fourth instance of the same bug
+                // on this screen: two natural-width `Text`s in a `Row` overflow as
+                // soon as either gets long, and `"Level 3 → 4  "` beside
+                // `"Fortified Colony"` is over by 23px at 430px. It never showed up
+                // before because the level-up header only renders for a world that
+                // is *not* already building — which is most of the time, so this was
+                // live, not latent. Found by asserting no overflow at phone width
+                // with the resource figures, not by looking at the header.
+                Flexible(
+                  child: Text(
+                    'Level ${planet.level} → ${planet.level + 1}  ',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontWeight: FontWeight.bold,
+                      fontSize: 14,
+                      color: Colors.amber.shade400,
+                    ),
+                  ),
+                ),
+                Flexible(
+                  child: Text(
+                    Planet.levelTitles[planet.level],
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 12,
+                      color: cs.onSurface.withValues(alpha: 0.6),
+                    ),
+                  ),
+                ),
+              ],
+            ),
+            const SizedBox(height: 8),
+            _requirementRow(
+                'Colonists', planet.population, cost.requiredColonists, cs),
+            _requirementRow(
+                'Minerals', planet.storedMinerals, cost.requiredMinerals, cs),
+            _requirementRow(
+                'Organics', planet.storedOrganics, cost.requiredOrganics, cs),
+            _requirementRow('Industrial', planet.storedIndustrial,
+                cost.requiredIndustrial, cs),
+            const SizedBox(height: 12),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: canLevel ? () => _levelUpPlanet(planet) : null,
+                icon: const Icon(Icons.arrow_upward_rounded, size: 18),
+                label: const Text('Level Up'),
+                style: FilledButton.styleFrom(
+                  backgroundColor: Colors.amber.shade700,
+                  foregroundColor: Colors.black,
                 ),
               ),
             ),
-            Flexible(
-              child: Text(
-                Planet.levelTitles[planet.level],
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  fontSize: 12,
-                  color: cs.onSurface.withValues(alpha: 0.6),
+            const SizedBox(height: 4),
+            Center(
+              child: TextButton.icon(
+                onPressed: () => _showLevelPreview(context, planet),
+                icon: const Icon(Icons.help_outline_rounded, size: 15),
+                label: const Text('What does this give me?',
+                    style: TextStyle(fontSize: 12)),
+                style: TextButton.styleFrom(
+                  foregroundColor: cs.onSurface.withValues(alpha: 0.7),
+                  visualDensity: VisualDensity.compact,
+                  padding: const EdgeInsets.symmetric(horizontal: 8),
                 ),
               ),
             ),
           ],
-        ),
-        const SizedBox(height: 8),
-        _requirementRow(
-            'Colonists', planet.population, cost.requiredColonists, cs),
-        _requirementRow(
-            'Minerals', planet.storedMinerals, cost.requiredMinerals, cs),
-        _requirementRow(
-            'Organics', planet.storedOrganics, cost.requiredOrganics, cs),
-        _requirementRow(
-            'Industrial', planet.storedIndustrial, cost.requiredIndustrial, cs),
-        const SizedBox(height: 12),
-        SizedBox(
-          width: double.infinity,
-          child: FilledButton.icon(
-            onPressed: canLevel ? () => _levelUpPlanet(planet) : null,
-            icon: const Icon(Icons.arrow_upward_rounded, size: 18),
-            label: const Text('Level Up'),
-            style: FilledButton.styleFrom(
-              backgroundColor: Colors.amber.shade700,
-              foregroundColor: Colors.black,
-            ),
-          ),
-        ),
-        const SizedBox(height: 4),
-        Center(
-          child: TextButton.icon(
-            onPressed: () => _showLevelPreview(context, planet),
-            icon: const Icon(Icons.help_outline_rounded, size: 15),
-            label: const Text('What does this give me?',
-                style: TextStyle(fontSize: 12)),
-            style: TextButton.styleFrom(
-              foregroundColor: cs.onSurface.withValues(alpha: 0.7),
-              visualDensity: VisualDensity.compact,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-            ),
-          ),
-        ),
-      ],
-    ));
+        ));
   }
 
   /// The shared panel chrome for a Planet-screen section.
@@ -1802,6 +1806,33 @@ class _PlanetScreenState extends State<PlanetScreen> {
   /// left the levelling gate and the build progress bar rendering as loose widgets
   /// on the page background — and **the full suite passed**, because nothing
   /// asserted the structure. `test/planet_panel_layout_test.dart` now does.
+  /// A panel with a heading, for the section that needs to name itself.
+  ///
+  /// The levelling section had **no heading at all** — it opened straight into
+  /// `"Level 3 -> 4   Fortified Colony"` and a `LEVEL UP` button. Beside a
+  /// `TRANSFERS` panel and a `MARKET` panel that read as a third anonymous box,
+  /// and "Level Up" is a *button*, so the panel and its action had the same name.
+  ///
+  /// On [_panel] rather than inside one of the branches, because a title that
+  /// disappears when a build starts or a world maxes out is worse than no title:
+  /// the layout would jump and the player would lose their place on the screen.
+  Widget _titledPanel(String title, Widget child) => _panel(
+        Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              title,
+              style: Theme.of(context)
+                  .textTheme
+                  .titleSmall
+                  ?.copyWith(fontWeight: FontWeight.bold),
+            ),
+            const SizedBox(height: 8),
+            child,
+          ],
+        ),
+      );
+
   static Widget _panel(Widget child) => Card(
         elevation: 0,
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
