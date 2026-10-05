@@ -1154,8 +1154,11 @@ const Map<int, CitadelTierAbility> citadelTierAbilities = {
   ),
   2: CitadelTierAbility(
     name: 'Combat Computer',
-    summary: 'A drone garrison defends the world against anything entering '
-        'the sector.',
+    summary:
+        'Split your drones between the world and the sector. Those left on '
+        'the world answer an invasion; those sent to the sector hold it, and '
+        'engage on your terms -- retaliating only, or firing on anything that '
+        'enters that is not an ally.',
     implemented: false,
   ),
   3: CitadelTierAbility(

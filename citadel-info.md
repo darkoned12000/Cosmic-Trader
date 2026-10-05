@@ -1083,6 +1083,89 @@ It also composes with what already exists — homeworld ship production is alrea
 `RepopulationService` behaviour, so a colonist infusion is a sibling of a working
 system rather than a new one.
 
+### Decisions taken since — superseding Part VII
+
+Everything below was settled after this brief was written and **overrides it**.
+Part VII's six-tier table and its placement column should be read as history.
+
+**1. There are seven tiers, not six.**
+
+| tier | grants | |
+|---|---|---|
+| 1 Outpost | Undefended | built |
+| 2 Settlement | Combat Computer | model only |
+| 3 Colony | **Power Plant** | design |
+| 4 Fortified Colony | Quasar Cannon | design |
+| 5 Planetary Base | Doctrine | design |
+| 6 Citadel | Shielding | design |
+| 7 Zenith | Transwarp | design |
+
+Power Plant has no source-table equivalent. It was added because **shielding is
+energy-related**, as ships are, and a shield that costs nothing to hold is a number
+rather than a decision. It sits at 3 — two tiers below Shielding — so a world gets
+the fuel before it gets something to spend it on.
+
+The top tier is "Zenith", not "Citadel Prime", which a guard refused for being a
+prefix of "Citadel".
+
+**2. Shields are powered, not free.** `levelShield` grants the *capability*;
+running the plant consumes production to keep it charged. This is the same shape as
+the supply bill, so the colony card has somewhere to show it.
+
+**3. The Combat Computer is one mechanic with two dials, not two features.**
+
+This is the correction worth having written down, because the two-dials reading
+came first and was wrong.
+
+A world splits its drones:
+
+    storedDrones
+    +-- garrison        answers an invasion
+    +-- sector presence holds the sector, and engages per your setting
+    +-- available       loadable onto your ship
+
+* **Garrison** is passive. It does nothing until someone invades, and that is
+  correct — a garrison that fires on its own is a world that has become a threat.
+* **Sector presence** is the barrier. Defensive fighters will not let you occupy
+  the sector: you retreat out or you fight them. Offensive fighters engage any
+  non-ally entering the sector.
+
+The source tables say both halves in one sentence for tier 2 — "fighters on the
+planet now defend... this can be set to send fighters from the planet against
+anything entering the sector" — so they were always one system.
+
+**Sizing, against what actually exists:** a one-hop warp costs 10 energy and energy
+is 1 credit per unit, so 250 drones is a nuisance, ~1,000 is a squadron and a real
+screen, 2,500 a full flight. 1,000 as a soft cap at tier 2 rising to ~5,000 at
+Zenith — big enough to matter, small enough that levelling is still the answer.
+
+**4. Planets do not become a threat.** Both stances are reactive. Offensive means
+"firing on entry", not "hunting the sector". Nothing about levelling should turn
+every colony into an aggressor, and the default is defensive.
+
+### Open, and genuinely undesigned
+
+**Sector denial.** "Defensive fighters wouldn't let you occupy the sector" is a
+*passage* mechanic, not a combat one — warping does not currently consult anything.
+Deciding whether a screen is strong enough to deny passage, and what "retreat out
+of the sector" means for a ship mid-jump, is a separate design that nothing here
+answers.
+
+**NPC and player aggression toward planets** is the trigger both stances react to,
+and it does not exist. It is the natural companion to invasion combat.
+
+### The honest state of tier 2
+
+The garrison is built and **cannot fire** — nothing attacks a world. The sector
+presence is **not built**. What exists today is the garrison's *allocation*, and it
+is not inert: garrisoned drones cannot be loaded onto a ship, so the allocation
+costs the player fighter capacity immediately.
+
+The remaining gap is not a number. It is that **the entire defensive half of the
+citadel spine is currently decorative** — defence level, shield and armour all rise
+with the tier and nothing reads them. Invasion combat is what makes three of the
+six grants real.
+
 ### Still outstanding — and the one tuning question is now closed
 
 There was one open item here: the homeworld infusion rate, and whether it should
