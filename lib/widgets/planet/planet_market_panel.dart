@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'package:cosmic_trader/core/number_format.dart';
+import 'package:cosmic_trader/core/risk_format.dart';
 import 'package:cosmic_trader/data/models/planet.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/trade_job.dart';
@@ -513,9 +514,9 @@ class _PlanetMarketPanelState extends State<PlanetMarketPanel> {
     // chances for the cover to be sold against a different risk than the one on
     // screen.
     String riskOf(TradePlan p) {
-      final pct = (PlanetTradeService.orderRiskFraction(p) * 100).round();
-      if (pct <= 0) return '';
-      return ' · $pct% run risk';
+      final risk = PlanetTradeService.orderRiskFraction(p);
+      if (risk <= 0) return '';
+      return ' · ${formatRiskPercent(risk)} run risk';
     }
 
     // The premium, on the same line as the risk it is priced from, so the
