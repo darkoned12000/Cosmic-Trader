@@ -1,7 +1,13 @@
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/planet.dart';
+import 'package:cosmic_trader/data/models/player.dart';
+import 'package:cosmic_trader/data/models/sector.dart';
+import 'package:cosmic_trader/data/storage/universe_storage.dart';
+import 'package:cosmic_trader/screens/planet_screen.dart';
 import 'package:cosmic_trader/widgets/planet/planet_defense_card.dart';
+import 'package:cosmic_trader/widgets/sector_view_widgets/action_log_provider.dart';
+import 'support/storage_fakes.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -32,7 +38,8 @@ void main() {
         maxHull: 40000,
       )..assignGarrison(garrison);
 
-  Future<void> pumpCard(WidgetTester tester, Planet planet) async {
+  Future<void> pumpCard(WidgetTester tester, Planet planet,
+      {ValueChanged<int>? onChange}) async {
     tester.view.physicalSize = const Size(1400, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -42,6 +49,7 @@ void main() {
         body: PlanetDefenseCard(
           planet: planet,
           cs: ThemeData.dark(useMaterial3: true).colorScheme,
+          onGarrisonChange: onChange,
         ),
       ),
     ));
@@ -84,6 +92,178 @@ void main() {
     expect(find.textContaining('Combat Computer'), findsNothing,
         reason: 'the tier IS unlocked here; showing the unlock hint would be '
             'wrong in the other direction');
+  });
+
+  group('the control that sets it', () {
+    // A model method with no control is a rule with no caller: `assignGarrison`
+    // shipped in the previous commit with nothing that could reach it, so the
+    // whole feature was unreachable. These guards drive the buttons.
+    testWidgets('plus garrisons more, minus releases, and the pair is bounded',
+        (tester) async {
+      final planet = world();
+      final asked = <int>[];
+      await pumpCard(tester, planet, onChange: asked.add);
+
+      final step = PlanetDefenseCard.garrisonStep(planet);
+      expect(step, greaterThan(0), reason: 'precondition: a usable step');
+      expect(planet.availableDrones, 1000, reason: 'precondition: all free');
+
+      await tester.tap(find.byIcon(Icons.add));
+      await tester.pump();
+      expect(asked, [step],
+          reason: 'the control reports a SIZE, not a delta, so the model '
+              'stays the only place that knows the bounds');
+
+      asked.clear();
+      final garrisoned = world()..assignGarrison(400);
+      await pumpCard(tester, garrisoned, onChange: asked.add);
+      await tester.tap(find.byIcon(Icons.remove));
+      await tester.pump();
+      expect(asked, [400 - PlanetDefenseCard.garrisonStep(garrisoned)]);
+    });
+
+    testWidgets('plus is dead on a fully-garrisoned world, and says why',
+        (tester) async {
+      // **Read the control, not the number.** A tap on a disabled button does
+      // nothing, so asserting "the garrison did not grow" is satisfied whether the
+      // button is correctly disabled *or* live and quietly clamped — which is the
+      // failure this project's notes record as "a disabled button is not the same
+      // as a refused order".
+      final planet = world()..assignGarrison(1000);
+      expect(planet.availableDrones, 0, reason: 'precondition');
+
+      await pumpCard(tester, planet, onChange: (_) {});
+
+      // `onPressed == null` rather than an `enabled` getter -- `IconButton` has no
+      // such getter, and `onPressed` *is* its disabled state. Reading it is still a
+      // read of the control rather than of the outcome, which is the point: a tap
+      // on a disabled button does nothing, so asserting the garrison did not grow
+      // cannot tell a correctly-disabled button from a live one quietly clamping.
+      final plus = find.widgetWithIcon(IconButton, Icons.add);
+      expect(tester.widget<IconButton>(plus).onPressed, isNull);
+
+      final minus = find.widgetWithIcon(IconButton, Icons.remove);
+      expect(tester.widget<IconButton>(minus).onPressed, isNotNull,
+          reason: 'and the other direction is still live');
+
+      // And the disabled one explains itself rather than sitting dead.
+      final icon = tester.widget<IconButton>(plus);
+      expect(icon.tooltip, isNotNull);
+      expect(icon.tooltip, contains('already garrisoned'));
+    });
+
+    testWidgets('minus is dead with nothing garrisoned', (tester) async {
+      await pumpCard(tester, world(), onChange: (_) {});
+      final minus = find.widgetWithIcon(IconButton, Icons.remove);
+      expect(tester.widget<IconButton>(minus).onPressed, isNull);
+      expect(tester.widget<IconButton>(minus).tooltip,
+          contains('Nothing is garrisoned'));
+    });
+
+    testWidgets('no controls at all without a handler', (tester) async {
+      // The read-only rendering, which is what every other caller gets. Asserted
+      // by absence *with the positive subject present*, so it cannot pass because
+      // the card failed to build.
+      await pumpCard(tester, world());
+      expect(find.text('Garrison'), findsOneWidget);
+      expect(find.byIcon(Icons.add), findsNothing);
+      expect(find.byIcon(Icons.remove), findsNothing);
+    });
+
+    testWidgets('the step scales, so a large garrison is reachable',
+        (tester) async {
+      // A fixed step would make a five-figure garrison unreachable in practice; a
+      // step of one would make a small world overshoot entirely.
+      final small = world(stored: 8);
+      final large = world(stored: 50000);
+      expect(PlanetDefenseCard.garrisonStep(small), 1,
+          reason: 'never zero, or the buttons are dead on a small world');
+      expect(PlanetDefenseCard.garrisonStep(large), 5000);
+      // Ten taps commits everything, whatever the size.
+      expect(
+          large.availableDrones ~/ PlanetDefenseCard.garrisonStep(large), 10);
+    });
+  });
+
+  group('through the real screen', () {
+    // The card guards above drive the card with a callback, so they never touch
+    // the screen's write. That gap was found by injection: making `_setGarrison`
+    // skip `_persist` entirely left the whole file green, because nothing was
+    // reading what the screen wrote.
+    //
+    // So this reads the **stored universe**, not the widget — the lesson being
+    // "measure the object the code touches". A guard that pumped the screen and
+    // then read its own copy would be satisfied by the mutation alone and would
+    // pass with no write at all.
+    testWidgets('a press garrisons drones and persists them', (tester) async {
+      final planet = world(level: 3);
+      expect(planet.storedDrones, 1000, reason: 'precondition');
+
+      final store = FaithfulUniverse([
+        Sector(
+            id: 7,
+            name: 'Kronos Reach',
+            x: 0,
+            y: 0,
+            warpRoutes: const [],
+            planets: [planet])
+      ]);
+      UniverseStorage.instanceForTest = store;
+      addTearDown(() => UniverseStorage.instanceForTest = null);
+      addTearDown(ActionLogProvider.global.clear);
+
+      tester.view.physicalSize = const Size(1400, 3200);
+      tester.view.devicePixelRatio = 1.0;
+      addTearDown(tester.view.reset);
+
+      await tester.pumpWidget(MaterialApp(
+        theme: ThemeData.dark(useMaterial3: true),
+        home: PlanetScreen(
+          key: UniqueKey(),
+          player: Player(
+            name: 'Tester',
+            currentSectorId: 7,
+            hull: 1000,
+            maxHull: 1000,
+            shields: 500,
+            maxShields: 500,
+            cargoUsed: 0,
+            maxCargo: 1000,
+            cargoSize: 1000,
+            credits: 500000,
+            researchPoints: 0,
+            faction: FactionClass.trader,
+          ),
+          onPlayerUpdate: (_) {},
+        ),
+      ));
+      for (var i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+
+      final add = find.widgetWithIcon(IconButton, Icons.add);
+      expect(add, findsOneWidget, reason: 'precondition: the control is there');
+      expect(tester.widget<IconButton>(add).onPressed, isNotNull);
+
+      await tester.tap(add);
+      for (var i = 0; i < 6; i++) {
+        await tester.pump(const Duration(milliseconds: 60));
+      }
+
+      // **Read the stored blob, not the shared graph.** This is the durability
+      // boundary and getting it wrong is invisible: `loadUniverse()` hands back the
+      // very object the screen just mutated, so a test reading it is satisfied by
+      // the mutation alone -- and passed with `_persist` removed entirely, which is
+      // how this gap was found. `snapshot()` decodes the serialised form, so it can
+      // only see what actually reached storage.
+      final stored =
+          store.snapshot().firstWhere((s) => s.id == 7).planets.single;
+      expect(stored.garrisonDrones, PlanetDefenseCard.garrisonStep(planet),
+          reason: 'the press must reach the file, not just the widget');
+      expect(
+          stored.availableDrones, stored.storedDrones - stored.garrisonDrones);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   testWidgets('the stock row still reports the total', (tester) async {

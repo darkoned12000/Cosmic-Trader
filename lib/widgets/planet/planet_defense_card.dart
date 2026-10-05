@@ -36,6 +36,59 @@ class PlanetDefenseBar extends StatelessWidget {
   }
 }
 
+/// The garrison row, with the controls that set it.
+///
+/// Two buttons rather than a slider, matching the workforce rows: the card is
+/// dense and already carries a bar and three figures, and a slider needs a track, a
+/// thumb and a label saying what it is. The step scales, so ten taps commits
+/// everything.
+///
+/// **[onChange] is the screen's.** It receives the size being *asked for*, not a
+/// delta, so the model clamps in one place and the screen never has to know the
+/// bounds.
+Widget _garrisonRow(Planet planet, {required ValueChanged<int>? onChange}) {
+  final step = PlanetDefenseCard.garrisonStep(planet);
+  final held = planet.activeGarrison;
+  final free = planet.availableDrones;
+
+  // **Both bounds argued for.** The emporium's `(held + sign).clamp(0, held)` is
+  // in this project's notes because a single clamp answers "is the floor right?"
+  // and quietly leaves the ceiling wrong: a `+` on a fully-garrisoned world would
+  // look live and change nothing.
+  final canAdd = onChange != null && free > 0;
+  final canRemove = onChange != null && held > 0;
+
+  return Row(
+    children: [
+      Expanded(
+        child: PlanetInfoRow(
+          'Garrison',
+          compact(held),
+          info: _garrisonTooltip(planet),
+        ),
+      ),
+      if (onChange != null) ...[
+        IconButton(
+          icon: const Icon(Icons.remove, size: 16),
+          onPressed: canRemove ? () => onChange(held - step) : null,
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          tooltip: canRemove ? 'Release $step drones' : 'Nothing is garrisoned',
+        ),
+        IconButton(
+          icon: const Icon(Icons.add, size: 16),
+          onPressed: canAdd ? () => onChange(held + step) : null,
+          visualDensity: VisualDensity.compact,
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          tooltip: canAdd
+              ? 'Hold back $step more'
+              : 'Every drone on this world is already garrisoned',
+        ),
+      ],
+    ],
+  );
+}
+
 /// Why a garrison costs the player their fighter capacity.
 ///
 /// The drones in a garrison are **not** extra drones. They are drones the world
@@ -59,15 +112,43 @@ String _garrisonTooltip(Planet planet) {
       'is real now.';
 }
 
-/// The Defense card: level, drones, shield and armour.
+/// The Defense card: level, drones, garrison, shield and armour.
 ///
 /// Extracted from `PlanetScreen` as a pure widget — a [Planet] in, nothing out.
+///
+/// **The one exception is the garrison**, which now reports upward: it is the
+/// first thing on a planet screen a player *sets* rather than reads, and a model
+/// method with no control is a rule with no caller — the garrison existed for a
+/// commit with nothing that could reach it.
+///
+/// The transaction stays on the screen — bounds check, persist, repaint — because
+/// the screen owns the player and the write, the same reason the workforce steppers
+/// report through `onAdjust` rather than mutating.
 class PlanetDefenseCard extends StatelessWidget {
   const PlanetDefenseCard({
     super.key,
     required this.planet,
     required this.cs,
+    this.onGarrisonChange,
   });
+
+  /// Requests a new garrison size. The **screen** applies it and persists.
+  ///
+  /// Null hides the controls, which is how a read-only caller renders the card.
+  /// The model clamps either way: a control that trusted its caller not to ask for
+  /// more drones than exist would be one edit away from a negative hold.
+  final ValueChanged<int>? onGarrisonChange;
+
+  /// Drones moved per tap.
+  ///
+  /// Scales with the stock, for the reason the workforce steppers do: a garrison
+  /// runs to thousands, so a step of one would make it unreachable, while a fixed
+  /// step would overshoot a small world entirely. A tenth of what is available
+  /// means ten taps commits everything and none of them are wasted.
+  static int garrisonStep(Planet planet) {
+    final step = (planet.availableDrones / 10).round();
+    return step < 1 ? 1 : step;
+  }
 
   final Planet planet;
   final ColorScheme cs;
@@ -119,11 +200,7 @@ class PlanetDefenseCard extends StatelessWidget {
             // here, in the vocabulary both panels then use.
             if (planet.canGarrison) ...[
               const SizedBox(height: 4),
-              PlanetInfoRow(
-                'Garrison',
-                compact(planet.activeGarrison),
-                info: _garrisonTooltip(planet),
-              ),
+              _garrisonRow(planet, onChange: onGarrisonChange),
               PlanetInfoRow(
                   'Available to load', compact(planet.availableDrones)),
             ] else ...[

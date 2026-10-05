@@ -342,6 +342,38 @@ class _PlanetScreenState extends State<PlanetScreen> {
     );
   }
 
+  /// Sets a world's drone garrison and writes it through.
+  ///
+  /// The transaction lives here rather than in the card because the screen owns
+  /// the player and the write — the same reason the workforce steppers report
+  /// through `onAdjust`. The card asks for a size; the model clamps; this persists
+  /// and repaints.
+  ///
+  /// **Repaints before the write.** `_recruitColonists` calls `setState` *below*
+  /// its `await _persist(...)`, which made the UI's acknowledgement of a purchase
+  /// depend on a disk write landing — and `saveSectors` refuses silently in two
+  /// cases, so the player watched a successful press do nothing. A change made in
+  /// memory must be visible in memory.
+  Future<void> _setGarrison(Planet planet, int count) async {
+    final sector = _currentSector;
+    if (sector == null) return;
+    // Clamped in the model, so a `+` on a fully-garrisoned world writes the same
+    // number it already had rather than appearing to work and changing nothing.
+    planet.assignGarrison(count);
+    if (mounted) setState(() {});
+    final wrote = await _persist(sector);
+    if (!wrote && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Garrison changed, but the universe could not be saved — '
+            'it may not survive a restart.',
+          ),
+        ),
+      );
+    }
+  }
+
   Future<void> _scanPlanet() async {
     final sector = _currentSector;
     final planet = _resolvePlanet(sector);
@@ -636,7 +668,13 @@ class _PlanetScreenState extends State<PlanetScreen> {
                     planet: planet,
                     cs: cs,
                     onSweep: () => _sweepShipment(planet));
-                final defense = PlanetDefenseCard(planet: planet, cs: cs);
+                final defense = PlanetDefenseCard(
+                  planet: planet,
+                  cs: cs,
+                  // The card asks for a **size**, not a delta, so it never has to
+                  // know the bounds; the model clamps and this commits the write.
+                  onGarrisonChange: (count) => _setGarrison(planet, count),
+                );
                 if (constraints.maxWidth < 560) {
                   return Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
