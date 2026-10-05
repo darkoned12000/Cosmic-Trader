@@ -76,6 +76,20 @@ class InvasionPlan {
 class InvasionService {
   const InvasionService._();
 
+  /// Drones a planetary garrison commits per wave.
+  ///
+  /// **A chosen placeholder, and flagged as one.** The source tables state Max
+  /// Fighters Per Attack for every *ship class* and say nothing about a world's
+  /// garrison, so there is nothing to source this from. It is a constant rather
+  /// than something derived from the garrison size on purpose: deriving it would
+  /// look principled and would silently change every existing garrison the moment
+  /// production lands and stocks grow, which is the same trap as deriving a ship's
+  /// per-attack from its capacity — a relationship that holds near 20% and breaks
+  /// on the class that was authored differently.
+  ///
+  /// The caller may pass its own; this is the default, not the rule.
+  static const int defaultGarrisonWave = 3000;
+
   /// Plans an invasion of [world] by an attacker.
   ///
   /// [attackerMaxDronesPerAttack] and [attackerOdds] are the invoker's own

@@ -59,7 +59,16 @@ void main() {
     expect(alive.cargo, isEmpty);
     expect(alive.cargoUsed, 0);
     expect(alive.drones, settings.initDrones);
-    expect(alive.maxDrones, settings.initDrones);
+    // **Capacity comes from the hull, not from a global setting.** This used to
+    // assert `settings.initDrones`, pinning the rule that a starter's fighter hold
+    // was a number unrelated to what ship you registered in -- harmless while every
+    // class had one profile, and silently wrong the moment they differ. `drones` is
+    // still `initDrones`: that is how many fighters a fresh pilot *carries*, which
+    // is a different question from how many the hold holds.
+    expect(alive.maxDrones, alive.shipClass.maxDrones);
+    expect(alive.maxDrones, greaterThanOrEqualTo(alive.drones),
+        reason:
+            'precondition: a fresh pilot must not be over its own capacity');
     expect(alive.energy, settings.initEnergy);
     expect(alive.maxEnergy, settings.initEnergy);
     expect(alive.hullEquipmentLevel, 1);

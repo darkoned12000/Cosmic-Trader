@@ -158,30 +158,47 @@ void main() {
           maxHull: 40000,
         );
 
-    testWidgets('it is disabled, and tapping it does nothing', (tester) async {
+    testWidgets('it is live, and the press commits an invasion',
+        (tester) async {
       await pump(tester, rivalWorld(), pilot());
 
       final attack = find.widgetWithText(OutlinedButton, 'Attack');
       expect(attack, findsOneWidget,
           reason: 'precondition: a rival world offers the control');
 
+      // **Still reading the control, not the outcome.** The original defect was a
+      // live button that logged `Attacking Xandor...` and did nothing, so the
+      // guard has to be able to see the difference between "disabled" and
+      // "pretending". `enabled` is the wrong read for a live button; the claim is
+      // now that pressing it *claims nothing it does not do*, which is the same
+      // property the old pair of tests was reaching for.
       final button = tester.widget<OutlinedButton>(attack);
-      expect(button.enabled, isFalse,
-          reason: 'a live button that logs an attack and does nothing is the '
-              'defect');
+      expect(button.enabled, isTrue);
 
-      // And the press is genuinely inert: no log line, no exception.
       final logBefore = ActionLogProvider.global.entries.length;
       await tester.tap(attack, warnIfMissed: false);
-      for (var i = 0; i < 6; i++) {
+      for (var i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 60));
       }
-      expect(ActionLogProvider.global.entries.length, logBefore,
-          reason: 'the press must not claim an attack happened');
+
+      // Now the log line is a *true* claim: the invasion resolved and the drones
+      // are gone. The old guard asserted the opposite, which was correct then and
+      // is a lie now -- a stale guard is worse than none, because it sends the
+      // next reader hunting a bug that was deliberately fixed.
+      expect(ActionLogProvider.global.entries.length, greaterThan(logBefore),
+          reason: 'a live control must actually do the thing it says');
+      // Read the log's own entries, not the screen. The planet screen does not
+      // render the action log, so `find.textContaining` reports "no line" for a
+      // line that was plainly written -- the same trap as a Tooltip rendering as
+      // RichText, one level up.
+      expect(ActionLogProvider.global.entries.map((e) => e.message),
+          anyElement(contains('Invasion of')),
+          reason: 'and the line must name what happened, not imply it');
       expect(tester.takeException(), isNull);
     });
 
-    testWidgets('and it explains itself on tap', (tester) async {
+    testWidgets('and the tooltip states the cost, not a refusal',
+        (tester) async {
       await pump(tester, rivalWorld(), pilot());
 
       // The reason has to be reachable without a mouse. The default gesture is
@@ -194,10 +211,19 @@ void main() {
 
       // `find.textContaining`, not `find.text`: a tooltip renders as RichText,
       // so a `byType(Text)` assertion reports "no tooltip" for one plainly open.
-      expect(find.textContaining('not implemented'), findsOneWidget,
-          reason: 'the reason a control is unavailable is the thing a player '
-              'cannot discover any other way');
-      expect(find.textContaining('does nothing'), findsOneWidget);
+      //
+      // **The wording changed with the feature, and that is the point.** It used
+      // to say "not implemented" and "does nothing". A control that destroys
+      // drones on every press owes the player a warning about the price, which is
+      // a stronger obligation than explaining an absence: the drones are gone
+      // either way, so a player who does not know that cannot make the decision.
+      expect(find.textContaining('lost'), findsOneWidget,
+          reason: 'the cost of pressing has to be discoverable, not just the '
+              'fact that something happens');
+      expect(find.textContaining('not implemented'), findsNothing,
+          reason:
+              'it is implemented now, and saying otherwise would be its own '
+              'kind of lie');
     });
   });
 

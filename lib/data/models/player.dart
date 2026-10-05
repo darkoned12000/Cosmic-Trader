@@ -50,6 +50,13 @@ class Player {
   final int drones;
   final int maxDrones;
 
+  /// This class's combat rating. Derived, not persisted: it is a fact about the
+  /// hull, so a save cannot disagree with the table.
+  double get offensiveOdds => shipClass.offensiveOdds;
+
+  /// This class's wave size. Derived for the same reason.
+  int get maxDronesPerAttack => shipClass.maxDronesPerAttack;
+
   // ── Energy (B1 fuel; pre-B1 saves migrate via fromJson legacy keys) ──
   /// Current ship energy — actions such as warping, scanning, and port
   /// interactions spend energy; it is restored by refueling at ports.
@@ -255,7 +262,13 @@ class Player {
       maxCargo: shipDef.maxCargo,
       cargoSize: shipDef.maxCargo,
       shipDefinitionName: shipDef.name,
-      shipClass: ShipClassType.interceptor,
+      // **The class comes from the ship, not from a literal.** This was pinned to
+      // `interceptor` regardless of [shipDef], so registering as a freighter
+      // produced a freighter hull carrying an interceptor's capacity, guns and
+      // drones. Harmless while every class had the same profile; the moment the
+      // classes differ it is a silent mismatch between what you bought and what
+      // you can carry.
+      shipClass: shipDef.shipClass,
       weaponTypes: weaponTypes,
       weaponSlots: weaponSlots,
       hullEquipment: shipDef.hullType.name,
@@ -266,7 +279,11 @@ class Player {
       engineEquipmentLevel: 1,
       cargo: const {},
       drones: settings.initDrones,
-      maxDrones: settings.initDrones,
+      // **Capacity is a class fact** (see `ShipClassDroneProfile`), so a new
+      // pilot's hold comes from the hull they registered in rather than from one
+      // global setting. `initDrones` is still how many fighters they *carry* --
+      // a hold they own but have not filled.
+      maxDrones: shipDef.maxDrones,
       energy: settings.initEnergy,
       maxEnergy: settings.initEnergy,
       credits: settings.initCredits,

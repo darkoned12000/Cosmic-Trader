@@ -15,6 +15,8 @@ import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/action_log_provider.dart';
+import 'package:cosmic_trader/services/invasion_service.dart';
+import 'package:cosmic_trader/services/world_defense_service.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
 import 'package:cosmic_trader/services/scan_service.dart';
 import 'package:cosmic_trader/services/colonist_supply.dart';
@@ -809,25 +811,23 @@ class _PlanetScreenState extends State<PlanetScreen> {
             // desktop, but on a touch screen the reason a control is unavailable
             // is exactly the thing nobody can discover.
             triggerMode: TooltipTriggerMode.tap,
-            message: 'Invasion is not implemented yet. A world defends '
-                'itself, but it cannot be taken — attacking one does '
-                'nothing.',
+            message: 'Send your drones against the garrison. They are lost '
+                'whichever way it goes \u2014 a repelled raid still costs you, '
+                'and a world you cannot take may still cost you the hull.',
             child: OutlinedButton.icon(
-              // **Disabled, and it says why.** This used to log
-              // `Attacking ${planet.name}...` and then do nothing — a past-tense
-              // claim about an action that never happens, which is the most
-              // expensive kind of lie in a game. The expensive instance of this
-              // class was a detonation line saying "your notoriety **rises**"
-              // after the scale went signed: the number was right and the
-              // sentence was the loudest thing on screen.
+              // **Live.** This button was disabled for three commits with a
+              // tooltip saying invasion was not implemented, and that was the
+              // right call: it used to log `Attacking ${planet.name}...` and then
+              // do nothing, which is a past-tense claim about an action that
+              // never happens — the most expensive kind of lie in a game. The
+              // expensive instance of that class was a detonation line saying
+              // "your notoriety **rises**" after the scale went signed: the number
+              // was right and the sentence was the loudest thing on screen.
               //
-              // Left visible rather than removed, because the feature is real and
-              // next: `Planet.defenseLevel` is already on the same 0–4 scale
-              // `PortDefenseConfig.defenseStats` is a pure function of, so
-              // invasion reuses the port combat engine rather than needing a
-              // second one. A control with an engine behind it and no wiring yet
-              // should say so, not pretend.
-              onPressed: null,
+              // It shipped disabled rather than removed so the feature stayed
+              // visible while it was pending, which is the same instinct as the
+              // present-but-disabled garrison controls on the Defense card.
+              onPressed: () => _invadePlanet(planet),
               icon: const Icon(Icons.local_fire_department_rounded, size: 18),
               label: const Text('Attack'),
               style: OutlinedButton.styleFrom(
@@ -1571,6 +1571,124 @@ class _PlanetScreenState extends State<PlanetScreen> {
       case 'drones':
         planet.storedDrones = apply(planet.storedDrones);
     }
+  }
+
+  /// Invades a defended world.
+  ///
+  /// **The transaction lives here, not in a service.** [InvasionService] is pure
+  /// and plans; committing drone losses on both sides, hull damage, and an
+  /// ownership change is the screen's job for the same reason placing a freight
+  /// order is: the screen owns the player and the write.
+  ///
+  /// Ordering is deliberate and matches `_recruitColonists`: **everything is
+  /// applied in memory and announced to the player before the write is awaited.**
+  /// `saveSectors` has two silent exits, so a UI whose acknowledgement depends on
+  /// a disk write landing shows the player a button that appears not to work. The
+  /// write is durability; the mutation is the game.
+  Future<void> _invadePlanet(Planet planet) async {
+    final sector = _currentSector;
+    if (sector == null) return;
+
+    final previousOwner = planet.owner;
+    final world = WorldDefenseStats.forWorld(planet);
+    final garrison = planet.activeGarrison;
+
+    final plan = InvasionService.plan(
+      world: world,
+      garrison: garrison,
+      garrisonPerAttack: InvasionService.defaultGarrisonWave,
+      attackerDrones: widget.player.drones,
+      attackerOdds: widget.player.offensiveOdds,
+      attackerMaxDronesPerAttack: widget.player.maxDronesPerAttack,
+      attackerHull: widget.player.hull,
+      attackerMaxHull: widget.player.maxHull,
+      attackerShields: widget.player.shields,
+      attackerMaxShields: widget.player.maxShields,
+    );
+
+    // The attacker pays, always. Charged even on a repelled raid, because drones
+    // spent finding out are still spent -- this is what makes the grind a
+    // commitment rather than free information.
+    var updatedPlayer = widget.player;
+    updatedPlayer = updatedPlayer.copyWith(
+      drones: (updatedPlayer.drones - plan.attackerDronesLost)
+          .clamp(0, updatedPlayer.maxDrones),
+      shields: (updatedPlayer.shields - plan.attackerShieldsDamage)
+          .clamp(0, 1000000),
+      hull: (updatedPlayer.hull - plan.attackerHullDamage).clamp(0, 1000000),
+    );
+
+    // The garrison is permanent loss, and the allocation is clamped afterwards:
+    // a garrison larger than the stock it was carved from would leave
+    // `availableDrones` negative, which is a nonsense figure on the HUD and then
+    // the space budget for every later transfer.
+    if (plan.garrisonFought && plan.worldDronesLost > 0) {
+      planet.storedDrones =
+          (planet.storedDrones - plan.worldDronesLost).clamp(0, 1 << 30);
+      planet.assignGarrison(planet.garrisonDrones);
+    }
+
+    if (plan.breached) {
+      // **No `assignGarrison(0)` here, deliberately.** A breach means the garrison
+      // was wiped, so its stock is already zero and the clamp above has taken the
+      // allocation with it. An explicit zero was dead code whose comment implied
+      // it was doing something -- and the guard that should have caught that
+      // ("a taken world holds no garrison") passed with the line deleted, because
+      // the clamp satisfies the same assertion.
+      planet.owner = widget.player.faction;
+      if (previousOwner != null && previousOwner != widget.player.faction) {
+        // Reuses the charge `_claimPlanet` already applies for taking something
+        // from another faction, rather than inventing a second figure for the
+        // same act by a different route.
+        updatedPlayer =
+            updatedPlayer.withFactionStandingChange(previousOwner, -3);
+      }
+    }
+
+    widget.onPlayerUpdate(updatedPlayer);
+    if (mounted) setState(() {});
+    await _persist(sector);
+
+    final took = plan.breached ? 'taken' : 'repelled';
+    ActionLogProvider.global.combat(
+      'Invasion of ${planet.name} $took \u2014 '
+      '${plan.attackerDronesLost} drones lost, '
+      '${plan.worldDronesLost} garrison drones destroyed.',
+    );
+    if (mounted) await _showInvasionResult(planet, plan);
+  }
+
+  Future<void> _showInvasionResult(Planet planet, InvasionPlan plan) async {
+    final lines = <String>[
+      if (!plan.garrisonFought)
+        '${planet.name}\'s guns destroyed your ship before its garrison fired.'
+      else if (plan.breached)
+        '${planet.name} is taken. Its garrison is broken.'
+      else
+        'Repelled. ${planet.name}\'s garrison held.',
+      '',
+      'Drones lost: ${plan.attackerDronesLost} '
+          '(of ${widget.player.drones + plan.attackerDronesLost} committed)',
+      'Garrison drones destroyed: ${plan.worldDronesLost}',
+      if (plan.worldDronesRemaining > 0)
+        'Garrison remaining: ${plan.worldDronesRemaining}',
+      if (plan.attackerShieldsDamage > 0)
+        'Shields: -${plan.attackerShieldsDamage}',
+      if (plan.attackerHullDamage > 0) 'Hull: -${plan.attackerHullDamage}',
+    ];
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(plan.breached ? 'World taken' : 'Invasion repelled'),
+        content: SingleChildScrollView(child: Text(lines.join('\n'))),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<void> _claimPlanet(Planet planet) async {
