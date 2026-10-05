@@ -273,6 +273,25 @@ class Planet {
   int productionTimer;
   int spawnInterval;
 
+  /// Drones held back to **defend this world** — Citadel tier 2's Combat
+  /// Computer.
+  ///
+  /// Carved out of [storedDrones], not added to it: the garrison is the same
+  /// drones you would otherwise load onto a ship. That is the whole trade-off,
+  /// and it is why this is a stock rather than a bonus -- a garrison that could
+  /// be spent and rebuilt for free would be a number, not a decision.
+  ///
+  /// **Zero on any world below tier 2**, and [assignGarrison] refuses there, so
+  /// the tier is the gate rather than a label on a control that does nothing. A
+  /// level-1 world is explicitly "defenseless... can be taken by anyone who lands"
+  /// in the source tables, and this is where that stops being only prose.
+  ///
+  /// Does nothing *observable* yet -- nothing attacks a world, so a garrison
+  /// cannot fire. What it does today is real, though: drones in the garrison
+  /// cannot be loaded onto a ship, so the allocation costs the player their
+  /// fighter capacity immediately.
+  int garrisonDrones;
+
   /// Countdown to this capital's next colonist infusion. See
   /// [colonistInfusionTicks].
   ///
@@ -340,6 +359,7 @@ class Planet {
     this.spawnInterval = 10,
     this.colonistTimer = 0,
     this.colonistInterval = colonistInfusionTicks,
+    this.garrisonDrones = 0,
     this.isBackupHomeworld = false,
     this.isDestroyed = false,
     this.imagePath,
@@ -462,8 +482,10 @@ class Planet {
     productionTimer = 0;
     spawnInterval = 0;
     // And a corpse with a running colonist infusion would hand a fresh load of
-    // colonists to a world that no longer exists.
+    // colonists to a world that no longer exists. A garrison goes with it: the
+    // drones were on this world.
     colonistTimer = 0;
+    garrisonDrones = 0;
     // Same reasoning for a build: a corpse with a running construction timer
     // would quietly finish an upgrade the tick then granted to a dead world.
     constructionTicksRemaining = 0;
@@ -543,6 +565,7 @@ class Planet {
       'maxHull': maxHull,
       'productionTimer': productionTimer,
       'spawnInterval': spawnInterval,
+      'garrisonDrones': garrisonDrones,
       'colonistTimer': colonistTimer,
       'colonistInterval': colonistInterval,
       'isBackupHomeworld': isBackupHomeworld,
@@ -638,6 +661,7 @@ class Planet {
       maxHull: (json['maxHull'] as num?)?.toDouble() ?? 1000,
       productionTimer: json['productionTimer'] as int? ?? 0,
       spawnInterval: json['spawnInterval'] as int? ?? 10,
+      garrisonDrones: json['garrisonDrones'] as int? ?? 0,
       colonistTimer: json['colonistTimer'] as int? ?? 0,
       colonistInterval:
           json['colonistInterval'] as int? ?? colonistInfusionTicks,
@@ -1506,13 +1530,68 @@ class Planet {
         _ => 0,
       };
 
+  /// What is in the **working store**, ready to move.
+  ///
+  /// For drones this is the *available* count, not [storedDrones]: the garrison
+  /// is held back and cannot be loaded onto a ship.
+  ///
+  /// **One change here rather than at each caller.** The transfer rows, the Load
+  /// button's clamp and the withdraw handler all already read `storedFor`, so
+  /// making the model authoritative means the garrison cannot be quietly bypassed
+  /// by a screen that forgets to subtract it — the failure that produced "the same
+  /// minerals had three invented values in one screen".
   int storedFor(String commodity) => switch (commodity) {
         'minerals' => storedMinerals,
         'organics' => storedOrganics,
         'industrial' => storedIndustrial,
-        'drones' => storedDrones,
+        'drones' => availableDrones,
         _ => 0,
       };
+
+  /// Drones not held back as a garrison, and so loadable onto a ship.
+  int get availableDrones =>
+      (storedDrones - activeGarrison).clamp(0, storedDrones);
+
+  /// The garrison this world can actually field.
+  ///
+  /// [garrisonDrones] is what the **save** says; this is what the world can *use*.
+  /// They differ when a world sits below [combatComputerLevel], which is not a
+  /// mutation path but a state a save can arrive in -- an old file, an edited one,
+  /// or a future demotion.
+  ///
+  /// Computed here rather than cleaned up in `assignGarrison` and again in
+  /// `_applyLevelGrants` because a rule enforced only on the paths that can reach
+  /// it is not a rule: the load-bearing reader would have to remember it too. One
+  /// place computes the truth, and every caller gets it.
+  int get activeGarrison => canGarrison ? garrisonDrones : 0;
+
+  /// Whether this world may hold a garrison at all.
+  ///
+  /// Tier 2 is the Combat Computer, so below it the answer is no and stays no.
+  bool get canGarrison => level >= combatComputerLevel;
+
+  /// The Citadel level that unlocks the drone garrison.
+  static const int combatComputerLevel = 2;
+
+  /// Assigns up to [count] drones to the garrison. Returns what was assigned.
+  ///
+  /// Clamped twice on purpose: to the tier (`canGarrison`), and to what the world
+  /// actually has spare. A single clamp is the shape that let the emporium's
+  /// `(held + sign).clamp(0, held)` charge credits for a purchase that changed
+  /// nothing, so both bounds are argued for here rather than one being assumed.
+  int assignGarrison(int count) {
+    if (count <= 0) {
+      garrisonDrones = 0;
+      return 0;
+    }
+    if (!canGarrison) {
+      garrisonDrones = 0;
+      return 0;
+    }
+    final room = storedDrones;
+    garrisonDrones = count < room ? count : room;
+    return activeGarrison;
+  }
 
   /// Removes up to [amount] of [commodity] from the **working store** and returns
   /// what was actually taken.
