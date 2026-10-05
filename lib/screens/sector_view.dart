@@ -8,6 +8,8 @@ import 'package:cosmic_trader/data/storage/universe_storage.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/action_log_panel.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/action_log_provider.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/sector_interaction_panel.dart';
+import 'package:cosmic_trader/core/number_format.dart';
+import 'package:cosmic_trader/widgets/sector_view_widgets/sector_screen_panel.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/ship_status_summary.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/communications_panel.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/tactical_map.dart';
@@ -196,6 +198,98 @@ class _SectorViewState extends State<SectorView> {
     widget.onPlayerUpdate(updatedPlayer);
   }
 
+  /// Writes the sector's drone screen and persists it.
+  ///
+  /// **One method for deploy, recall and stance**, because they are one
+  /// transaction: moving drones changes what is aboard, and a stance change on an
+  /// empty screen is a lie about a threat that is not there. Three handlers would
+  /// be three places to forget the write.
+  ///
+  /// **Applied in memory and announced before the write is awaited.** `saveSectors`
+  /// has two silent exits, so a UI whose acknowledgement waits on a disk write
+  /// shows the pilot a button that appears not to work.
+  Future<void> _applyScreen({
+    required int deployed,
+    required DroneStance stance,
+    required String logLine,
+  }) async {
+    final sector = _currentSector;
+    if (sector == null) return;
+
+    final before = sector.sectorDrones;
+    final moved = deployed - before;
+    final updatedPlayer = widget.player.copyWith(
+      drones: (widget.player.drones - moved).clamp(0, widget.player.maxDrones),
+    );
+
+    sector.sectorDrones = deployed.clamp(0, 1 << 30);
+    sector.droneStance = deployed > 0 ? stance : DroneStance.none;
+
+    // **The owner follows the drones.** Leaving drones and nobody owning them is
+    // the one state `hasDroneScreen` exists to reject, so the write must never be
+    // able to produce it. And a faction's own screen is not that faction's
+    // problem, so yours is stored as yours.
+    sector.sectorDroneOwner = deployed > 0 ? updatedPlayer.faction : null;
+
+    widget.onPlayerUpdate(updatedPlayer);
+    if (mounted) setState(() {});
+    await _persistSector(sector);
+    ActionLogProvider.global.combat(logLine);
+  }
+
+  Future<void> _deployDrones(int count) {
+    final sector = _currentSector;
+    if (sector == null) return Future<void>.value();
+    final target = count.clamp(0, sector.sectorDrones + widget.player.drones);
+    return _applyScreen(
+      deployed: target,
+      stance: sector.droneStance == DroneStance.none
+          ? DroneStance.defensive
+          : sector.droneStance,
+      logLine: 'Drone screen in ${sector.name} set to '
+          '${compact(target)} (${sector.droneStance.name})',
+    );
+  }
+
+  Future<void> _recallDrones(int count) {
+    final sector = _currentSector;
+    if (sector == null) return Future<void>.value();
+    final target = count.clamp(0, sector.sectorDrones);
+    return _applyScreen(
+      deployed: target,
+      stance: target > 0 ? sector.droneStance : DroneStance.none,
+      logLine: target > 0
+          ? 'Recalled ${sector.sectorDrones - target} drones from '
+              '${sector.name}'
+          : 'Drone screen in ${sector.name} stood down',
+    );
+  }
+
+  Future<void> _setStance(DroneStance stance) {
+    final sector = _currentSector;
+    if (sector == null) return Future<void>.value();
+    if (sector.sectorDrones <= 0) return Future<void>.value();
+    return _applyScreen(
+      deployed: sector.sectorDrones,
+      stance: stance,
+      logLine: 'Drone screen in ${sector.name} set to ${stance.name}',
+    );
+  }
+
+  Future<void> _persistSector(Sector sector) async {
+    final wrote = await UniverseStorage.instance.saveSectors([sector]);
+    if (!wrote && mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text(
+            'Screen changed, but the universe could not be saved — it may '
+            'not survive a restart.',
+          ),
+        ),
+      );
+    }
+  }
+
   @override
   void dispose() {
     // A listener left attached outlives the State, so a disposed Sector tab
@@ -271,6 +365,14 @@ class _SectorViewState extends State<SectorView> {
           ),
           const SizedBox(height: 12),
           ShipStatusSummary(player: widget.player),
+          const SizedBox(height: 12),
+          SectorScreenPanel(
+            sector: _currentSector!,
+            player: widget.player,
+            onDeploy: _deployDrones,
+            onRecall: _recallDrones,
+            onStanceChange: _setStance,
+          ),
           const SizedBox(height: 12),
           WarpConsole(
             currentSector: _currentSector!,
