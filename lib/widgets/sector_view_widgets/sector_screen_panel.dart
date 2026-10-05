@@ -24,7 +24,15 @@ class SectorScreenPanel extends StatelessWidget {
     this.onDeploy,
     this.onRecall,
     this.onStanceChange,
+    this.framed = true,
   });
+
+  /// Whether to draw a titled card around this block.
+  ///
+  /// **False when embedded in Sector Contents**, which is already a `Card`. A
+  /// bordered card inside a bordered card reads as two separate sections, which is
+  /// the exact thing this block was folded in to avoid.
+  final bool framed;
 
   final Sector sector;
   final Player player;
@@ -66,27 +74,39 @@ class SectorScreenPanel extends StatelessWidget {
       available: _foreign ? 0 : (available > held ? available : held),
     );
 
+    final body = <Widget>[
+      if (_foreign)
+        _foreignBanner(cs)
+      else
+        _ownRow(cs, held, available, stepSize, canDeploy, canRecall),
+      // **Hidden, not inert.** The stance control used to render whenever a
+      // handler existed, so on an empty sector it appeared, accepted a tap, and
+      // the screen refused it -- a control that silently does nothing, which is
+      // the same defect as the Attack button that logged an attack. A stance on
+      // an empty screen is also a claim about a threat that is not there, so the
+      // honest rendering is no control at all.
+      if (onStanceChange != null && !_foreign && held > 0) ...[
+        const SizedBox(height: 10),
+        _stanceRow(cs),
+      ],
+      const SizedBox(height: 8),
+      _honestyNote(cs),
+    ];
+
+    if (!framed) {
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(12, 12, 12, 4),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: body,
+        ),
+      );
+    }
+
     return PanelCard(
       title: 'Drone Screen',
       icon: Icons.hexagon_outlined,
-      children: <Widget>[
-        if (_foreign)
-          _foreignBanner(cs)
-        else
-          _ownRow(cs, held, available, stepSize, canDeploy, canRecall),
-        // **Hidden, not inert.** The stance control used to render whenever a
-        // handler existed, so on an empty sector it appeared, accepted a tap, and
-        // the screen refused it -- a control that silently does nothing, which is
-        // the same defect as the Attack button that logged an attack. A stance on
-        // an empty screen is also a claim about a threat that is not there, so the
-        // honest rendering is no control at all.
-        if (onStanceChange != null && !_foreign && held > 0) ...[
-          const SizedBox(height: 10),
-          _stanceRow(cs),
-        ],
-        const SizedBox(height: 8),
-        _honestyNote(cs),
-      ],
+      children: body,
     );
   }
 

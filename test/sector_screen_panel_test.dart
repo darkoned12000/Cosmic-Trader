@@ -2,6 +2,7 @@ import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/sector_screen_panel.dart';
+import 'package:cosmic_trader/widgets/shared/panel_card.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -54,6 +55,7 @@ void main() {
     ValueChanged<int>? onDeploy,
     ValueChanged<int>? onRecall,
     ValueChanged<DroneStance>? onStance,
+    bool framed = false,
   }) async {
     tester.view.physicalSize = const Size(1000, 2000);
     tester.view.devicePixelRatio = 1.0;
@@ -68,6 +70,7 @@ void main() {
             onDeploy: onDeploy,
             onRecall: onRecall,
             onStanceChange: onStance,
+            framed: framed,
           ),
         ),
       ),
@@ -166,6 +169,36 @@ void main() {
       expect(find.byIcon(Icons.remove), findsNothing);
       expect(find.byType(SegmentedButton<DroneStance>), findsNothing,
           reason: 'and no changing its stance');
+    });
+  });
+
+  group('it lives inside Sector Contents, not beside it', () {
+    testWidgets('unframed, it draws no card of its own', (tester) async {
+      // **Nested bordered cards read as two separate sections**, which is the
+      // exact thing this block was folded into Sector Contents to avoid. The
+      // positive subject is present, so an absent PanelCard means "not framed"
+      // rather than "failed to build".
+      await pump(tester, sector: sector(), player: pilot());
+      expect(find.textContaining('Aboard:'), findsOneWidget);
+      expect(find.byType(PanelCard), findsNothing);
+
+      // And the standalone form still frames itself, for any other caller.
+      await pump(tester, sector: sector(), player: pilot(), framed: true);
+      expect(find.byType(PanelCard), findsOneWidget);
+    });
+
+    testWidgets('every control still works unframed', (tester) async {
+      // A fold-in is a mechanical change and mechanical changes are exactly when
+      // a control silently stops being reachable. So the same press, on the
+      // embedded form.
+      final deployed = <int>[];
+      await pump(tester,
+          sector: sector(),
+          player: pilot(drones: 1000),
+          onDeploy: deployed.add);
+      await tester.tap(find.byIcon(Icons.add));
+      await tester.pumpAndSettle();
+      expect(deployed, [SectorScreenPanel.step(available: 1000)]);
     });
   });
 

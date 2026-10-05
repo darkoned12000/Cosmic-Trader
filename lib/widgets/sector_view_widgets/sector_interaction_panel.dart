@@ -37,6 +37,20 @@ class SectorInteractionPanel extends StatefulWidget {
   final int fedSpaceEnd;
   final VoidCallback? onLandOnPlanet;
 
+  /// The sector's drone screen, rendered as the first block inside this card.
+  ///
+  /// **A slot rather than a seventh section.** A drone screen is sector content --
+  /// it is a thing *in* the sector, like a port or a world -- so it belongs under
+  /// Sector Contents rather than beside it. The alternative was a standalone
+  /// "Drone Screen" panel, which made this screen's section list something other
+  /// than the six it is meant to be, and made the mistake *worse*: it was mounted
+  /// in the mobile layout only, so tablet and desktop showed no way to raise a
+  /// screen at all.
+  ///
+  /// Passed as a widget rather than three callbacks so this panel stays ignorant
+  /// of the deployment rules -- the screen owns the write, as it does everywhere.
+  final Widget? droneScreen;
+
   /// Universe settings, for post-death clone reissue in player combat and for
   final GameSettings settings;
 
@@ -52,6 +66,7 @@ class SectorInteractionPanel extends StatefulWidget {
     this.onRefreshNpcs,
     this.fedSpaceEnd = 0,
     this.onLandOnPlanet,
+    this.droneScreen,
     required this.settings,
   });
 
@@ -548,6 +563,10 @@ class _SectorInteractionPanelState extends State<SectorInteractionPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
+          if (widget.droneScreen != null) ...[
+            widget.droneScreen!,
+            Divider(height: 1, color: cs.outline.withValues(alpha: 0.2)),
+          ],
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
