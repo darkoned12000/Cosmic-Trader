@@ -1420,7 +1420,7 @@ class _ShipStatusViewState extends State<ShipStatusView> {
   }
 
   void _navigateToPort(int sectorId) {
-    widget.onPlayerUpdate(widget.player.copyWith(currentSectorId: sectorId));
+    widget.onPlayerUpdate(widget.player.warpTo(sectorId));
   }
 
   List<String> _getHullStats(String equipKey, int level) {

@@ -1,9 +1,26 @@
 import 'dart:math' as math;
 
+import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/planet.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 
 /// Represents a sector in the game universe.
+/// How a sector's drone screen engages.
+///
+/// **Both stances are reactive.** Offensive means "fire on entry", not "hunt the
+/// sector": nothing about a screen should turn a colony into an aggressor, and the
+/// default is defensive for exactly that reason.
+enum DroneStance {
+  /// No screen, or drones present but told to hold fire.
+  none,
+
+  /// Will not let a non-ally occupy the sector. Fight it or leave.
+  defensive,
+
+  /// Engages any non-ally entering the sector, without being fired on first.
+  offensive,
+}
+
 class Sector {
   final int id;
   final String name;
@@ -20,6 +37,31 @@ class Sector {
   int pirateCount;
 
   bool navHaz;
+
+  /// Drones deployed to hold this sector, and who put them here.
+  ///
+  /// **One screen per sector.** A world's garrison and a ship's deployed fighters
+  /// could both want the same sector, and this models the simpler shape: whoever
+  /// deploys last owns the screen. That is a real limitation and it is stated here
+  /// rather than discovered later -- a two-presence sector needs a list, a
+  /// combined count, and a rule about whose stance wins.
+  int sectorDrones;
+
+  /// Faction that deployed [sectorDrones]. Null when the screen is empty.
+  FactionClass? sectorDroneOwner;
+
+  /// How the screen engages. Persisted rather than derived from the owner, because
+  /// a defensive screen and an offensive one with the same drones mean very
+  /// different things to someone deciding whether to enter.
+  DroneStance droneStance;
+
+  /// Whether anything is actually deployed here.
+  ///
+  /// A **derived** predicate, and the one the map and the encounter card must ask.
+  /// Two independent facts -- drones with no owner, or an owner with none -- would
+  /// otherwise render as a threat that is not there.
+  bool get hasDroneScreen => sectorDrones > 0 && sectorDroneOwner != null;
+
   bool hasBeacon;
   String? beaconOwner;
   String? beaconText;
@@ -95,6 +137,9 @@ class Sector {
     this.vinariCount = 0,
     this.pirateCount = 0,
     this.navHaz = false,
+    this.sectorDrones = 0,
+    this.sectorDroneOwner,
+    this.droneStance = DroneStance.none,
     this.hasBeacon = false,
     this.beaconOwner,
     this.beaconText,
@@ -120,6 +165,9 @@ class Sector {
       'pirateCount': pirateCount,
       'navHaz': navHaz,
       'hasBeacon': hasBeacon,
+      'sectorDrones': sectorDrones,
+      'sectorDroneOwner': sectorDroneOwner?.name,
+      'droneStance': droneStance.name,
       'beaconOwner': beaconOwner,
       'beaconText': beaconText,
       if (port != null) 'port': port!.toJson(),
@@ -148,6 +196,18 @@ class Sector {
       pirateCount: json['pirateCount'] as int? ?? 0,
       navHaz: json['navHaz'] as bool? ?? false,
       hasBeacon: json['hasBeacon'] as bool? ?? false,
+      // **Absent means no screen.** A save from before drones existed is not a
+      // corrupt screen, and reading these as anything else would put a phantom
+      // threat on the map for every old universe.
+      sectorDrones: json['sectorDrones'] as int? ?? 0,
+      sectorDroneOwner: _factionOrNull(json['sectorDroneOwner'] as String?),
+      droneStance: DroneStance.values.firstWhere(
+        (e) => e.name == json['droneStance'],
+        // A save naming a stance this build does not have degrades to holding
+        // fire, which is the safe direction: an unknown engagement rule should
+        // never silently become an offensive one.
+        orElse: () => DroneStance.none,
+      ),
       beaconOwner: json['beaconOwner'] as String?,
       beaconText: json['beaconText'] as String?,
       port: json['port'] != null
@@ -384,4 +444,17 @@ class Sector {
   }
 
   int get totalNpcs => traderCount + duranCount + vinariCount + pirateCount;
+}
+
+/// Reads a persisted faction name, or null.
+///
+/// Null rather than a throw for an unknown name: a save naming a faction this
+/// build has dropped should render as "nobody deployed this", which is inert,
+/// rather than taking the universe down on load.
+FactionClass? _factionOrNull(String? name) {
+  if (name == null) return null;
+  for (final f in FactionClass.values) {
+    if (f.name == name) return f;
+  }
+  return null;
 }

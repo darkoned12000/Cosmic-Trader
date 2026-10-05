@@ -146,9 +146,13 @@ class TowService {
   static TowResult tow(Player player, TowPlan plan) {
     final creditsSpent = towCost(player, plan);
 
+    // **A real warp**, found by the source scan: a tow relocates the pilot, so it
+    // has to record where they came from, or the Retreat button in a screened
+    // sector would send them somewhere they have never been.
     final updated = player
         .copyWith(
           currentSectorId: plan.targetSectorId,
+          previousSectorId: player.currentSectorId,
           credits: player.credits - creditsSpent,
           solarArrayDeployed: false,
         )

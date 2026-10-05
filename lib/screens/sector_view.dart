@@ -181,9 +181,8 @@ class _SectorViewState extends State<SectorView> {
       return;
     }
 
-    final updatedPlayer = widget.player
-        .spendEnergy(warpCost)
-        .copyWith(currentSectorId: targetSectorId);
+    final updatedPlayer =
+        widget.player.spendEnergy(warpCost).warpTo(targetSectorId);
 
     final sectorName = _currentSector?.name ?? 'Unknown';
     ActionLogProvider.global

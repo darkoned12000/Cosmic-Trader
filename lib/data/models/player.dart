@@ -18,6 +18,21 @@ class Player {
   final String name;
   final int currentSectorId;
 
+  /// The sector this one was entered from.
+  ///
+  /// **This is what "Retreat" means.** Retreating out of a sector you were told
+  /// to leave has to put you back where you came from, and nothing else records
+  /// that. It is set by [warpTo] and by nothing else, on purpose: there are three
+  /// places in `lib/` that move the player and a fourth that moves an NPC, and a
+  /// field maintained by hand at three call sites is a field that will be missed at
+  /// one of them -- after which Retreat silently teleports a pilot to wherever the
+  /// last *recorded* warp left them, which reads as a broken button rather than a
+  /// missing assignment.
+  ///
+  /// Null means "no sector to retreat to" -- a pilot who warped in from the start
+  /// of the game. The card hides Retreat rather than offering a dead control.
+  final int? previousSectorId;
+
   // ── Ship Stats ──────────────────────────────────────────────
   final int hull;
   final int maxHull;
@@ -179,6 +194,7 @@ class Player {
     this.createdAt,
     required this.name,
     required this.currentSectorId,
+    this.previousSectorId,
     required this.hull,
     required this.maxHull,
     required this.shields,
@@ -254,6 +270,7 @@ class Player {
     }
     return copyWith(
       currentSectorId: 1,
+      previousSectorId: null,
       hull: shipDef.maxHullCapacity,
       maxHull: shipDef.maxHullCapacity,
       shields: shipDef.shields,
@@ -338,13 +355,29 @@ class Player {
     return total;
   }
 
+  /// Moves the pilot to [sectorId], recording where they came from.
+  ///
+  /// **The only supported way to change [currentSectorId].** Retreat depends on
+  /// knowing the origin of the sector you are standing in, and that knowledge has
+  /// exactly one writer; three hand-maintained assignments is three chances to
+  /// forget one. `test/sector_retreat_wiring_test.dart` is a source scan that fails
+  /// if a `copyWith(currentSectorId:` reappears anywhere in `lib/`.
+  Player warpTo(int sectorId) => copyWith(
+        currentSectorId: sectorId,
+        previousSectorId:
+            currentSectorId == sectorId ? previousSectorId : currentSectorId,
+      );
+
   Player copyWith({
+    /// Clears [previousSectorId] rather than resolving it from `this`.
+    bool clearPreviousSector = false,
     String? id,
     String? username,
     String? passwordHash,
     DateTime? createdAt,
     String? name,
     int? currentSectorId,
+    int? previousSectorId,
     int? hull,
     int? maxHull,
     int? shields,
@@ -400,6 +433,11 @@ class Player {
       createdAt: createdAt ?? this.createdAt,
       name: name ?? this.name,
       currentSectorId: currentSectorId ?? this.currentSectorId,
+      // Resolves ?? this.previousSectorId, so `warpTo` cannot clear it -- a
+      // pilot who warped twice could never retreat past their second jump.
+      previousSectorId: clearPreviousSector
+          ? null
+          : (previousSectorId ?? this.previousSectorId),
       hull: hull ?? this.hull,
       maxHull: maxHull ?? this.maxHull,
       shields: shields ?? this.shields,
@@ -465,6 +503,7 @@ class Player {
       'createdAt': createdAt?.toIso8601String(),
       'name': name,
       'currentSectorId': currentSectorId,
+      'previousSectorId': previousSectorId,
       'hull': hull,
       'maxHull': maxHull,
       'shields': shields,
@@ -532,6 +571,7 @@ class Player {
           : null,
       name: json['name'] as String? ?? '',
       currentSectorId: json['currentSectorId'] as int? ?? 1,
+      previousSectorId: json['previousSectorId'] as int?,
       hull: json['hull'] as int? ?? 100,
       maxHull: json['maxHull'] as int? ?? 100,
       shields: json['shields'] as int? ?? 100,

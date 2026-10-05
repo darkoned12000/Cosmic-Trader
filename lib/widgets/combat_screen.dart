@@ -580,7 +580,12 @@ class _CombatScreenState extends State<CombatScreen>
     if (widget.sectorWarps.isNotEmpty) {
       final rng = math.Random();
       final dest = widget.sectorWarps[rng.nextInt(widget.sectorWarps.length)];
-      _player = _player.copyWith(currentSectorId: dest);
+      // **A player warp, so it goes through `warpTo`.** Fleeing a fight is a
+      // retreat, and a pilot who flees into a sector with a drone screen needs
+      // `previousSectorId` set or the card's Retreat button would send them
+      // somewhere they have never been. Found by the source scan below, after I
+      // had already converted the three sites I knew about.
+      _player = _player.warpTo(dest);
       _combatLog.add('>>> Emergency warp to sector #$dest <<<');
     }
 

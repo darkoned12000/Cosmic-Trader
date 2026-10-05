@@ -316,8 +316,14 @@ class _GameShellState extends State<GameShell> {
       setState(() {
         _settings = actualSettings;
         if (settings.resetPlayersOnRegen) {
+          // **A reset, not a warp.** Regenerating the universe is a new galaxy, so
+          // the old sector-1 origin must not survive it -- otherwise Retreat would
+          // offer to send a pilot back to a sector id from a universe that no
+          // longer exists. Hence the explicit clear rather than `warpTo`, which
+          // would record whatever they were sitting in.
           _player = _player.copyWith(
             currentSectorId: 1,
+            clearPreviousSector: true,
             energy: settings.initEnergy,
             maxEnergy: settings.initEnergy,
             credits: settings.initCredits,
@@ -556,7 +562,7 @@ class _GameShellState extends State<GameShell> {
     }
     if (_player.currentSectorId != sectorId) {
       setState(() {
-        _player = _player.copyWith(currentSectorId: sectorId);
+        _player = _player.warpTo(sectorId);
       });
       _updatePlayer(_player);
       _triggerWarp(sectorId);
