@@ -1081,3 +1081,95 @@ class PlanetClassTuning {
   /// The shipped defaults, for the settings screen to show as a starting point.
   static Map<String, PlanetClassSpec> defaults() => Map.of(planetClasses);
 }
+
+/// One thing a Citadel tier grants that is **not** a number.
+class CitadelTierAbility {
+  const CitadelTierAbility({
+    required this.name,
+    required this.summary,
+    required this.implemented,
+  });
+
+  /// The ability's name, as the source tables call it.
+  final String name;
+
+  /// One line on what it would do for a player.
+  final String summary;
+
+  /// Whether it does anything yet.
+  ///
+  /// **[level 1] is true** and everything else is false, which is the whole point
+  /// of the flag. A levelled world today grants `levelDefense`, `levelArmour`,
+  /// `levelShield`, `levelStorageScale`, `levelColonistScale` and
+  /// `levelDevelopment` — and nothing else. Every capability below is designed,
+  /// not built, and a help screen that listed them without saying so would be
+  /// making a promise the game does not keep.
+  ///
+  /// This is the same failure as the Attack button that logged `Attacking
+  /// Xandor...` and did nothing: a control that claims an action it does not
+  /// perform. It is worse from a reference screen, because a reference screen is
+  /// where a player goes to find out what is true.
+  final bool implemented;
+}
+
+/// The capability each Citadel tier is **designed** to grant.
+///
+/// Separate from [citadelAbilities], which is the verbatim wording of the
+/// TradeWars source tables, because the two disagree on placement and only one of
+/// them is the design:
+///
+/// | tier | source tables | this design |
+/// |---|---|---|
+/// | 2 | Combat computer | Combat Computer |
+/// | 3 | Quasar cannon | Quasar cannon |
+/// | 4 | Planetary transwarp drive | **Doctrine** |
+/// | 5 | Planetary shielding system | Shielding |
+/// | 6 | Planetary interdictor generator | **Transwarp** (the capstone) |
+///
+/// Level 4 and level 6 moved deliberately: Transwarp is the most expensive
+/// ability in the codebase and belongs at the *top* of the curve rather than the
+/// bottom, and the tier it displaced became Doctrine so the specialisation layer
+/// has somewhere to live. Interdictor is capital-gated rather than a tier grant.
+/// See `citadel-info.md` Parts VII and VIII.
+///
+/// The source wording is kept rather than deleted, because it is the provenance
+/// for the names above and it is the only record of what the original game did
+/// with them.
+const Map<int, CitadelTierAbility> citadelTierAbilities = {
+  1: CitadelTierAbility(
+    name: 'Undefended',
+    summary: 'Fighters left on the world will not defend it. Anyone who '
+        'lands can take it.',
+    implemented: true,
+  ),
+  2: CitadelTierAbility(
+    name: 'Combat Computer',
+    summary: 'A drone garrison defends the world against anything entering '
+        'the sector.',
+    implemented: false,
+  ),
+  3: CitadelTierAbility(
+    name: 'Quasar Cannon',
+    summary: 'Fires on ships entering the sector, on anything trying to '
+        'land, or both. Burns fuel ore.',
+    implemented: false,
+  ),
+  4: CitadelTierAbility(
+    name: 'Doctrine',
+    summary: 'Choose what this world is specialised for, and it gains that '
+        'trade instead of only yielding more of everything.',
+    implemented: false,
+  ),
+  5: CitadelTierAbility(
+    name: 'Shielding',
+    summary: 'Planetary shields must be destroyed before anyone can invade, '
+        'and they shield anyone standing on the world.',
+    implemented: false,
+  ),
+  6: CitadelTierAbility(
+    name: 'Transwarp',
+    summary: 'Move the world to another sector you hold, for fuel ore per '
+        'sector jumped.',
+    implemented: false,
+  ),
+};

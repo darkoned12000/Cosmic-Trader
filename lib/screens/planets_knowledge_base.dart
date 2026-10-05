@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:cosmic_trader/data/models/planet.dart';
+import 'package:cosmic_trader/data/models/planet_classes.dart';
 import 'package:cosmic_trader/services/colonist_supply.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
 import 'package:cosmic_trader/core/number_format.dart';
@@ -192,6 +193,8 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
               '',
               'What each tier gives you:',
               ..._levelGrantRows(),
+              '',
+              ..._tierAbilityLines(),
               '',
               'Every row above is generated from the model, not typed by hand. The '
                   'planet screen shows the same figures as a "current -> next" delta for '
@@ -414,6 +417,46 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
       rows.add('${' '.padRight(34)}build time $ticks game ticks');
     }
     return rows;
+  }
+
+  /// What each tier **unlocks**, as distinct from what it *scales*.
+  ///
+  /// A separate list rather than an eighth column, for a reason that is about
+  /// reading rather than about taste: the grant table above is already seven
+  /// padded columns of monospace, which is unreadable at phone width. A
+  /// capability name and a sentence of prose cannot go in that shape at all —
+  /// it would either truncate to nothing or push the numbers out of view, and the
+  /// numbers are the part that is true today.
+  ///
+  /// Generated from [citadelTierAbilities] so the tier names come from the same
+  /// place as the tier numbers, and **flagged by whether each one is built**.
+  /// Every capability except level 1's lack of defences is designed and not
+  /// implemented, and a reference screen that listed them as though they worked
+  /// would be the same lie as a button that logs an attack it never performs —
+  /// worse from here, because this is where a player goes to find out what is
+  /// true.
+  List<String> _tierAbilityLines() {
+    final out = <String>[
+      'What each tier unlocks:',
+      '',
+      'The table above is what a tier scales. These are what they do. Only '
+          'the first is built: everything else is designed and not yet in the '
+          'game, so it is listed to make the progression visible rather than to '
+          'be planned around.',
+      '',
+    ];
+    for (var level = 1; level <= Planet.levelTitles.length; level++) {
+      final title = Planet.levelTitles[level - 1];
+      final ability = citadelTierAbilities[level];
+      if (ability == null) {
+        out.add('${'  $level $title'.padRight(26)}No capability defined.');
+        continue;
+      }
+      final mark = ability.implemented ? '  (in game)' : '  (not yet built)';
+      out.add('${'  $level $title'.padRight(26)}${ability.name}$mark');
+      out.add('      ${ability.summary}');
+    }
+    return out;
   }
 
   /// What each tier confers, read straight off the grant tables.

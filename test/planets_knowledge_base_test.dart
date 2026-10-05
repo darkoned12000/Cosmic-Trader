@@ -1,4 +1,5 @@
 import 'package:cosmic_trader/data/models/planet.dart';
+import 'package:cosmic_trader/data/models/planet_classes.dart';
 import 'package:cosmic_trader/services/colonist_supply.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
 import 'package:cosmic_trader/screens/planets_knowledge_base.dart';
@@ -136,6 +137,87 @@ void main() {
       // and the reason a distant capital was worth twenty times a near one.
       final text = await guideText(tester);
       expect(text, contains('per colonist'));
+    });
+
+    testWidgets('names what every tier unlocks, and flags what is not built',
+        (tester) async {
+      final text = await guideText(tester);
+
+      expect(text, contains('What each tier unlocks'),
+          reason: 'a tier table of numbers alone does not say what levelling '
+              'is *for*');
+
+      // Every tier named, from the model rather than typed -- so a seventh tier
+      // cannot appear in the numbers and be missing from the capabilities.
+      for (var level = 1; level <= Planet.levelTitles.length; level++) {
+        expect(text, contains(Planet.levelTitles[level - 1]));
+        final ability = citadelTierAbilities[level];
+        expect(ability, isNotNull,
+            reason: 'tier $level has no ability defined');
+        expect(text, contains(ability!.name),
+            reason: 'tier ${Planet.levelTitles[level - 1]} does not name its '
+                'capability');
+      }
+    });
+
+    testWidgets('does not promise an ability the game does not have',
+        (tester) async {
+      // The honesty guard, and the reason the section exists in this shape.
+      //
+      // A tier table of numbers is all a levelled world actually grants today.
+      // Listing the designed capabilities without marking them would be the same
+      // lie as the Attack button that logged an attack it never performed --
+      // worse from a reference screen, because that is where a player goes to
+      // find out what is true.
+      //
+      // So every ability carries an `implemented` flag, and this asserts the
+      // guide's marker matches it **in both directions**: an unbuilt ability
+      // marked as in game, and a built one marked as pending. A guard that only
+      // checked the first would pass on a section that had simply stopped
+      // labelling anything.
+      final text = await guideText(tester);
+
+      // **The claim itself, pinned.**
+      //
+      // The first version of this test checked only that the guide's markers
+      // matched the model's `implemented` flags -- and flipping tier 2's flag to
+      // `true` **passed**, because the guide and the assertion were both derived
+      // from that one flag and could not disagree. A check whose two sides come
+      // from the same source guarantees consistency, not truth: it would happily
+      // certify a lie.
+      //
+      // So the set of built tiers is asserted here, against the game rather than
+      // against the model. **This line has to change deliberately**, which is the
+      // entire point: when Combat Computer is actually built, whoever builds it
+      // edits this line in the same commit, and cannot do so by accident.
+      //
+      // Only tier 1 is real today: a level-1 world genuinely confers no defensive
+      // capability, and everything above it grants numbers and nothing else.
+      final actuallyBuilt = <int>[
+        for (var level = 1; level <= Planet.levelTitles.length; level++)
+          if (citadelTierAbilities[level]!.implemented) level,
+      ];
+      expect(actuallyBuilt, [1],
+          reason: 'a tier may only be listed as built once its ability does '
+              'something. If you have just built one, add it here in the same '
+              'commit -- this assertion is the record that it was deliberate');
+
+      for (var level = 1; level <= Planet.levelTitles.length; level++) {
+        final ability = citadelTierAbilities[level]!;
+        // The marker sits on the same line as the ability name, so scope to the
+        // line rather than asserting on the whole document.
+        final line = text
+            .split('\n')
+            .firstWhere((l) => l.contains(ability.name), orElse: () => '');
+        expect(line, isNotEmpty, reason: '${ability.name} is not on any line');
+        expect(
+            line.contains(
+                ability.implemented ? '(in game)' : '(not yet built)'),
+            isTrue,
+            reason: 'tier $level (${ability.name}) is marked '
+                "implemented=${ability.implemented} but the guide line says"
+                'otherwise: "$line"');
+      }
     });
 
     testWidgets('quotes the efficiency range from the model', (tester) async {
