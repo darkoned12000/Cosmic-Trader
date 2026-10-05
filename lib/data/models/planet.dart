@@ -695,13 +695,14 @@ class Planet {
     LevelUpCost(4000, 4000, 2500, 1500), // 3→4
     LevelUpCost(15000, 20000, 12000, 7000), // 4→5
     LevelUpCost(50000, 80000, 50000, 30000), // 5→6
+    LevelUpCost(120000, 180000, 120000, 70000), // 6→7
   ];
 
   /// Ticks to complete a build from each level, at time scale 1.
   ///
   /// Sized for a single-player game rather than the classic 34-52 *days*: at the
-  /// 30s game tick these run 7.5 minutes to 80 minutes, so a full 1→6 is about
-  /// four hours of **actual play**, and nothing at all while the game is closed.
+  /// 30s game tick these run 7.5 minutes to 110 minutes, so a full 1→7 is about
+  /// six hours of **actual play**, and nothing at all while the game is closed.
   /// That is the point — see [constructionTicksRemaining].
   static const Map<int, int> levelConstructionTicks = {
     1: 15, // 1→2   7.5 min
@@ -709,6 +710,7 @@ class Planet {
     3: 60, // 3→4  30 min
     4: 120, // 4→5   1 hr
     5: 160, // 5→6  80 min
+    6: 220, // 6→7  110 min
   };
 
   /// Defence level conferred by reaching each tier.
@@ -723,6 +725,11 @@ class Planet {
     4: 3,
     5: 4,
     6: 4,
+    // Deliberately unchanged. `PortDefenseConfig` tops out at level 4, so the
+    // seventh tier cannot raise *defence level* -- there is nowhere above 4 to
+    // read. Its leverage is shield, armour, storage and population, and pretending
+    // otherwise would mean inventing a stat the combat engine cannot use.
+    7: 4,
   };
 
   /// Shield rating conferred by reaching each tier.
@@ -733,6 +740,7 @@ class Planet {
     4: 8000,
     5: 14000,
     6: 22000,
+    7: 34000,
   };
 
   /// Hull (armour) rating conferred by reaching each tier.
@@ -743,6 +751,7 @@ class Planet {
     4: 20000,
     5: 40000,
     6: 70000,
+    7: 120000,
   };
 
   /// How much larger a developed world's population ceiling is.
@@ -763,6 +772,7 @@ class Planet {
     4: 5.00,
     5: 8.00,
     6: 12.00,
+    7: 18.00,
   };
 
   static const List<String> levelTitles = [
@@ -772,7 +782,30 @@ class Planet {
     'Fortified Colony',
     'Planetary Base',
     'Citadel',
+    // **Not** "Citadel Prime", which was the first choice. A tier name that is a
+    // prefix of another is unreadable in the guide's table and unmatchable by any
+    // finder that keys on the title -- and a guard added for this change refused
+    // it, which is the guard earning its place before anything shipped.
+    'Zenith',
   ];
+
+  /// The highest Citadel level.
+  ///
+  /// **Derived, never written down.** Four places used to assume six -- the
+  /// level-up gate, the colonist-infusion clamp, the level label on the planet
+  /// screen, and the guide's infusion helper -- so adding a seventh tier would
+  /// have quietly capped the infusion, rendered the top tier as "Unknown", and
+  /// left the gate offering an upgrade that did not exist. That is the same trap
+  /// this file already documents once: `levelTitles.length` is not the highest
+  /// level, and a length check against a table whose index base differs from its
+  /// domain is where that goes wrong.
+  ///
+  /// One getter, so the next tier is one edit here rather than four.
+  static int get maxLevel => levelTitles.length;
+
+  /// The tier name for [level], or a marker rather than a range error.
+  static String titleFor(int level) =>
+      (level >= 1 && level <= maxLevel) ? levelTitles[level - 1] : 'Unknown';
 
   /// Population ceiling: the type's figure, scaled by how developed the world
   /// is. See [levelColonistScale] for why this is not a flat number.
@@ -785,7 +818,14 @@ class Planet {
 
   /// The type's base cap before development, for display and tests.
   int get baseColonistMax => colonistMaxByType[planetType] ?? 100000;
-  LevelUpCost? get levelUpCost => level < 6 ? levelUpCosts[level - 1] : null;
+
+  /// The gate to the next tier, or null at the top.
+  ///
+  /// Derived from [maxLevel] rather than written as `level < 6`, which is how
+  /// this getter came to reject the old 5→6 preview in the first place: a length
+  /// check against a table whose index base differs from its domain.
+  LevelUpCost? get levelUpCost =>
+      level < maxLevel ? levelUpCosts[level - 1] : null;
 
   // ---------------------------------------------------------------------------
   // Production
@@ -959,6 +999,11 @@ class Planet {
     4: 1.50,
     5: 1.70,
     6: 2.00,
+    // +15%, the same step as 5->6. Development is deliberately gentle: a steeper
+    // curve compounds with the type multipliers and the population caps into a
+    // spread that makes every world but one worthless, and this tier's real
+    // payoff is the capability, not the yield.
+    7: 2.30,
   };
 
   double get developmentMultiplier =>
@@ -1081,11 +1126,19 @@ class Planet {
     4: 12000,
     5: 16000,
     6: 20000,
+    // The seventh entry was **missing** when the tier was added, and nothing
+    // failed: the lookup clamps, so a Zenith capital quietly produced exactly what
+    // a Citadel one did. A missing table entry reads as a plausible number at the
+    // point of use rather than as an error, which is why the completeness guard in
+    // `test/world_defense_test.dart` checks these tables against `levelTitles`
+    // rather than trusting them.
+    7: 25000,
   };
 
   /// Colonists this capital adds on its next infusion.
   int get colonistInfusion =>
-      colonistInfusionByLevel[level.clamp(1, 6)] ?? colonistInfusionByLevel[1]!;
+      colonistInfusionByLevel[level.clamp(1, maxLevel)] ??
+      colonistInfusionByLevel[1]!;
 
   /// The range [productionEfficiency] is rolled in when the galaxy is generated.
   ///
@@ -1362,6 +1415,7 @@ class Planet {
     4: 3.00,
     5: 4.50,
     6: 6.50,
+    7: 9.00,
   };
 
   /// How much overflow the shipment pool holds, as a multiple of the working

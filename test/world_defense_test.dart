@@ -34,7 +34,11 @@ void main() {
       // a fixture starting at 0 asks for the cost of a transition that does not
       // exist. Level 1 is therefore built directly rather than levelled into.
       level: target == 1 ? 1 : target - 1,
-      population: 90000,
+      // Above the largest gate in the table: 6->7 needs 120,000 colonists, so a
+      // fixture at 90,000 could not reach the top tier and the "the tier below the
+      // top can still advance" assertion failed for a reason that had nothing to
+      // do with the model.
+      population: 400000,
       colonistsMinerals: 30000,
       colonistsOrganics: 30000,
       colonistsIndustrial: 30000,
@@ -73,6 +77,73 @@ void main() {
       expect(p.maxShield, Planet.levelShield[level]!.toDouble(),
           reason: 'level $level shield');
     }
+  });
+
+  test('every tier has an entry in every table that describes one', () {
+    // The seventh tier arrived, and adding a tier means touching eight tables.
+    // Nothing failed when one of them was missed -- a missing entry reads as
+    // `?? 1.0` or `?? 0` at the point of use, which is a plausible number rather
+    // than a crash. `worldDefenseStats` especially: a level with no `levelArmour`
+    // entry silently keeps whatever hull it had, so a world that levelled would
+    // look like nothing happened.
+    //
+    // So the tables are checked for **completeness against `levelTitles`** rather
+    // than for specific values, which is the property that has to hold for a new
+    // tier to work at all.
+    for (var level = 1; level <= Planet.maxLevel; level++) {
+      final where = 'tier $level';
+      expect(Planet.levelDefense[level], isNotNull, reason: '$where defence');
+      expect(Planet.levelArmour[level], isNotNull, reason: '$where armour');
+      expect(Planet.levelShield[level], isNotNull, reason: '$where shield');
+      expect(Planet.levelDevelopment[level], isNotNull,
+          reason: '$where development');
+      expect(Planet.levelStorageScale[level], isNotNull,
+          reason: '$where storage');
+      expect(Planet.levelColonistScale[level], isNotNull,
+          reason: '$where population ceiling');
+      // **Not checked here, and the omission is deliberate.**
+      // `levelConstructionTicks` is keyed by the level being *left* -- `1: 15` is
+      // a 1->2 build -- so it holds one fewer entry than there are tiers and has no
+      // key for the top one. Checking it against `levelTitles` would demand a
+      // seventh build time for a transition that does not exist.
+      //
+      // This is the same indexing trap this file already documents: some tables
+      // are keyed by tier and some by transition, and a completeness check has to
+      // know which is which or it demands a row that should not be there.
+      if (level < Planet.maxLevel) {
+        expect(Planet.levelConstructionTicks[level], isNotNull,
+            reason: '$where build time for $where -> ${level + 1}');
+      }
+      expect(Planet.colonistInfusionByLevel[level.clamp(1, Planet.maxLevel)],
+          isNotNull,
+          reason: '$where capital infusion');
+    }
+  });
+
+  test('the top tier has no gate, and every tier below it does', () {
+    // `levelUpCosts` is indexed by *transition*, so it holds one fewer entry than
+    // there are tiers. Reading past the end is what put "Level Up" on a maximum
+    // world once already.
+    expect(Planet.levelUpCosts.length, Planet.maxLevel - 1,
+        reason: 'one cost per transition, so six transitions for seven tiers');
+
+    final top = levelledTo(Planet.maxLevel);
+    expect(top.levelUpCost, isNull, reason: 'the top tier cannot be upgraded');
+    expect(top.canStartConstruction, isFalse);
+
+    // And the tier below it can be -- otherwise the ladder has a silent dead end.
+    final below = levelledTo(Planet.maxLevel - 1);
+    expect(below.levelUpCost, isNotNull);
+  });
+
+  test('levelling to the top actually raises the numbers', () {
+    // The completeness check above proves the tables have entries. This proves
+    // the entries are *applied* -- `_applyLevelGrants` guards each with
+    // `if (new > 0)`, so a table entry of 0 would be present, complete, and inert.
+    final top = levelledTo(Planet.maxLevel);
+    expect(top.maxShield, Planet.levelShield[Planet.maxLevel]!.toDouble());
+    expect(top.maxHull, Planet.levelArmour[Planet.maxLevel]!.toDouble());
+    expect(top.defenseLevel, Planet.levelDefense[Planet.maxLevel]!);
   });
 
   test('a world and a port at the same defense level read the same', () {

@@ -218,7 +218,7 @@ void main() {
     });
 
     testWidgets('and at maximum level', (tester) async {
-      final world = ownedWorld()..level = 6;
+      final world = ownedWorld()..level = Planet.maxLevel;
       store = FaithfulUniverse([
         Sector(
             id: 7,

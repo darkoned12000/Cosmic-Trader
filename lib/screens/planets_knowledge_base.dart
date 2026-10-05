@@ -325,7 +325,7 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
   /// not name drifts the first time that number is retuned, and it has been
   /// retuned repeatedly.
   int _infusion(int level) =>
-      Planet.colonistInfusionByLevel[level.clamp(1, 6)] ??
+      Planet.colonistInfusionByLevel[level.clamp(1, Planet.maxLevel)] ??
       Planet.colonistInfusionByLevel[1]!;
 
   /// Colonist price by distance, derived from the transport model.
@@ -475,7 +475,7 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
   List<String> _levelGrantRows() {
     final tightest = Planet.colonistMaxByType.values.reduce(math.min);
     final rows = <String>[];
-    rows.add('  ${'TIER'.padRight(22)}'
+    rows.add('  ${'LVL TIER'.padRight(22)}'
         '${'DEFENCE'.padRight(12)}'
         '${'ARMOUR'.padRight(10)}'
         '${'SHIELD'.padRight(10)}'
@@ -507,7 +507,18 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
       // retune that breaks the pairing shows up in the guide rather than in a
       // player's playthrough.
       final tight = gate != null && capped < gate;
-      rows.add('  ${title.padRight(22)}'
+      // **The level number is printed, not just the name.** Two reasons, and the
+      // second is the one that forced it. The player-facing one: with seven tiers
+      // the abilities list below is numbered, so a numbers table keyed only by
+      // name is inconsistent with it, and "which one is tier 4" becomes a
+      // counting exercise. The testing one: a row keyed only by title cannot be
+      // identified uniquely once any name is a prefix of another -- "Citadel"
+      // and "Citadel Prime" both matched a `startsWith('Citadel')` finder, so the
+      // guard could no longer say which row it was looking at.
+      //
+      // Width is unchanged: '2 ' + title padded to 20 is the same 22 the header
+      // reserves, so the columns below still line up.
+      rows.add('  $level ${title.padRight(20)}'
           '${_defenceWord(Planet.levelDefense[level] ?? 0).padRight(12)}'
           '${compact(Planet.levelArmour[level] ?? 0).padRight(10)}'
           '${compact(Planet.levelShield[level] ?? 0).padRight(10)}'

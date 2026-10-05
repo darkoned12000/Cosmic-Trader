@@ -1121,15 +1121,25 @@ class CitadelTierAbility {
 /// | tier | source tables | this design |
 /// |---|---|---|
 /// | 2 | Combat computer | Combat Computer |
-/// | 3 | Quasar cannon | Quasar cannon |
-/// | 4 | Planetary transwarp drive | **Doctrine** |
-/// | 5 | Planetary shielding system | Shielding |
-/// | 6 | Planetary interdictor generator | **Transwarp** (the capstone) |
+/// | 3 | Quasar cannon | **Power Plant** |
+/// | 4 | Planetary transwarp drive | Quasar cannon |
+/// | 5 | Planetary shielding system | **Doctrine** |
+/// | 6 | Planetary interdictor generator | Shielding |
+/// | 7 | -- | **Transwarp** (the capstone) |
 ///
-/// Level 4 and level 6 moved deliberately: Transwarp is the most expensive
-/// ability in the codebase and belongs at the *top* of the curve rather than the
-/// bottom, and the tier it displaced became Doctrine so the specialisation layer
-/// has somewhere to live. Interdictor is capital-gated rather than a tier grant.
+/// Three deliberate departures from the source:
+///
+/// - **Power Plant at 3**, which has no source-table equivalent at all. It was
+///   added so that shielding could be *powered* rather than free -- a shield that
+///   costs nothing to hold is a number rather than a decision -- and tier 3 is
+///   where it belongs because the thing it feeds, Shielding, is two tiers above.
+///   You get the fuel before you get something to spend it on.
+/// - **Transwarp at 7.** It is the most expensive ability in the codebase and
+///   belongs at the *top* of the curve, not the bottom.
+/// - **Doctrine at 5**, occupying the tier Transwarp vacated, so the
+///   specialisation layer has somewhere to live.
+///
+/// Interdictor is capital-gated rather than a tier grant.
 /// See `citadel-info.md` Parts VII and VIII.
 ///
 /// The source wording is kept rather than deleted, because it is the provenance
@@ -1149,24 +1159,31 @@ const Map<int, CitadelTierAbility> citadelTierAbilities = {
     implemented: false,
   ),
   3: CitadelTierAbility(
+    name: 'Power Plant',
+    summary: 'Burns the world\'s own resources to generate energy. That '
+        'energy feeds the planetary shields, and a faction can refuel ships '
+        'from its capital.',
+    implemented: false,
+  ),
+  4: CitadelTierAbility(
     name: 'Quasar Cannon',
     summary: 'Fires on ships entering the sector, on anything trying to '
         'land, or both. Burns fuel ore.',
     implemented: false,
   ),
-  4: CitadelTierAbility(
+  5: CitadelTierAbility(
     name: 'Doctrine',
     summary: 'Choose what this world is specialised for, and it gains that '
         'trade instead of only yielding more of everything.',
     implemented: false,
   ),
-  5: CitadelTierAbility(
+  6: CitadelTierAbility(
     name: 'Shielding',
     summary: 'Planetary shields must be destroyed before anyone can invade, '
         'and they shield anyone standing on the world.',
     implemented: false,
   ),
-  6: CitadelTierAbility(
+  7: CitadelTierAbility(
     name: 'Transwarp',
     summary: 'Move the world to another sector you hold, for fuel ore per '
         'sector jumped.',

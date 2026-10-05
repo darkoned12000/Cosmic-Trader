@@ -177,14 +177,19 @@ void main() {
           reason: 'colonists are a gate, not a cost');
     });
 
-    test('caps at level 6', () {
+    test('caps at the top tier', () {
+      // Derived from `Planet.maxLevel`, not written as 6. This test asserted a
+      // literal while the model had *two* other places doing the same thing, and
+      // adding a seventh tier broke all three. One getter, so the next tier is one
+      // edit -- and a test that names the ceiling can only ever be updated by
+      // someone who has checked the tier count on purpose.
       final planet = readyToLevel();
-      planet.level = 6;
+      planet.level = Planet.maxLevel;
 
       expect(planet.levelUpCost, isNull);
       expect(planet.canStartConstruction, isFalse);
       expect(planet.levelUp(), isFalse);
-      expect(planet.level, 6);
+      expect(planet.level, Planet.maxLevel);
     });
 
     test('a level-6 Citadel is reachable for every planet type', () {

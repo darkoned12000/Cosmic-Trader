@@ -1562,7 +1562,7 @@ class _PlanetScreenState extends State<PlanetScreen> {
   }
 
   String _levelTitle(int level) {
-    return level >= 1 && level <= 6 ? Planet.levelTitles[level - 1] : 'Unknown';
+    return Planet.titleFor(level);
   }
 
   /// A level-gate row: `have / need`, with the **requirement** coloured.

@@ -121,7 +121,8 @@ void main() {
                   '${world.level} -> ${world.level + 1}');
           world.level++;
         }
-        expect(world.level, 6, reason: '$type could not reach Citadel');
+        expect(world.level, Planet.maxLevel,
+            reason: '$type could not reach ${Planet.levelTitles.last}');
       }
     });
 

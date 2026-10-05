@@ -49,6 +49,22 @@ void main() {
     return lines.skip(header + 1).take(Planet.levelTitles.length).toList();
   }
 
+  /// The grant-table row for [level], keyed on the printed level number.
+  ///
+  /// Every tier assertion in this file goes through here. They used to match on
+  /// `startsWith(title)`, which cannot identify a row uniquely once one tier name
+  /// is a prefix of another -- "Citadel" and "Citadel Prime" both matched, and the
+  /// guard could no longer say which row it was reading. The guide now prints the
+  /// level number for the same reason: it is the row's identity, and it is unique
+  /// by construction rather than by the names happening to differ.
+  String tierRow(List<String> rows, int level) {
+    final matches =
+        rows.where((r) => r.trimLeft().startsWith('$level ')).toList();
+    expect(matches, hasLength(1),
+        reason: 'tier $level should be on exactly one row');
+    return matches.single;
+  }
+
   String compact(int n) {
     if (n >= 1000000) return '${(n / 1000000).toStringAsFixed(1)}M';
     if (n >= 1000) return '${(n / 1000).toStringAsFixed(1)}K';
@@ -59,11 +75,35 @@ void main() {
     testWidgets('every tier appears exactly once', (tester) async {
       await pumpGuide(tester);
       final rows = tierRows(tester);
-      for (final title in Planet.levelTitles) {
-        final matches =
-            rows.where((r) => r.trimLeft().startsWith(title)).toList();
-        expect(matches, hasLength(1),
-            reason: '$title should appear on exactly one row');
+      // **Matched on the level number, not the title.**
+      //
+      // This compared `startsWith(title)`, which was fine while no tier name was
+      // a prefix of another -- and broke the moment a seventh tier named
+      // "Citadel Prime" sat below "Citadel", because both rows matched and
+      // "Citadel" appeared twice. The level number is the row's identity and is
+      // unique by construction, so matching on it cannot collide.
+      //
+      // Which also means a genuinely duplicated *name* would now go unnoticed
+      // here -- so the titles are asserted distinct in their own right below.
+      for (var i = 0; i < Planet.levelTitles.length; i++) {
+        tierRow(rows, i + 1);
+      }
+
+      // And no two tiers may share a name, since the guide is read by eye and two
+      // identical row labels are unreadable whatever the tests say.
+      final titles = Planet.levelTitles.toList();
+      expect(titles.toSet().length, titles.length,
+          reason: 'tier names must be distinct');
+      // A prefix collision is nearly as bad as a duplicate: 'Citadel' vs
+      // 'Citadel Prime' scans as the same label at a glance.
+      for (final a in titles) {
+        for (final b in titles) {
+          if (a != b) {
+            expect(b.startsWith(a), isFalse,
+                reason: '"$b" starts with "$a", so the two tiers scan as one '
+                    'label');
+          }
+        }
       }
     });
 
@@ -73,12 +113,11 @@ void main() {
       // 5's armour.
       await pumpGuide(tester);
       final rows = tierRows(tester);
-      for (final title in Planet.levelTitles) {
-        final level = Planet.levelTitles.indexOf(title) + 1;
-        final row = rows.firstWhere((r) => r.trimLeft().startsWith(title));
+      for (var level = 1; level <= Planet.levelTitles.length; level++) {
+        final row = tierRow(rows, level);
         expect(row, contains(compact(Planet.levelArmour[level]!)),
-            reason: '$title should show its own armour '
-                '(${Planet.levelArmour[level]}), row was: $row');
+            reason: '${Planet.levelTitles[level - 1]} should show its own '
+                'armour (${Planet.levelArmour[level]}), row was: $row');
       }
     });
 
@@ -91,24 +130,29 @@ void main() {
       final rows = tierRows(tester);
       final tightest =
           Planet.colonistMaxByType.values.reduce((a, b) => a < b ? a : b);
-      for (final title in Planet.levelTitles) {
-        final level = Planet.levelTitles.indexOf(title) + 1;
+      for (var level = 1; level <= Planet.levelTitles.length; level++) {
         final expected = compact(
             (tightest * (Planet.levelColonistScale[level] ?? 1.0)).round());
-        final row = rows.firstWhere((r) => r.trimLeft().startsWith(title));
+        final row = tierRow(rows, level);
         expect(row, contains(expected),
-            reason: '$title should cap at $expected');
+            reason: '${Planet.levelTitles[level - 1]} should cap at $expected');
       }
     });
 
     testWidgets('the top tier is not flagged as unable to reach a next one',
         (tester) async {
-      // Level 6 has no gate. `levelUpCosts` is indexed by transition and holds
-      // five entries, so asking for level 6's gate reads past the end.
+      // The top tier has no gate. `levelUpCosts` is indexed by transition and
+      // holds one fewer entry than there are tiers, so asking for the top tier's
+      // gate reads past the end.
+      //
+      // Derived rather than named: this test looked up the row by
+      // `startsWith('Citadel')`, which was the last tier when there were six and
+      // silently became the *sixth* tier when a seventh was added -- so it would
+      // have been checking the wrong row and passing anyway.
       await pumpGuide(tester);
-      final citadel = tierRows(tester)
-          .firstWhere((r) => r.trimLeft().startsWith('Citadel'));
-      expect(citadel, isNot(contains('CANNOT REACH')));
+      final top = tierRow(tierRows(tester), Planet.maxLevel);
+      expect(top, isNot(contains('CANNOT REACH')),
+          reason: '${Planet.levelTitles.last} has no next tier to reach');
     });
   });
 

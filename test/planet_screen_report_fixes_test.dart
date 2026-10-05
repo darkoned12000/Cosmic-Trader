@@ -267,7 +267,10 @@ void main() {
 
     testWidgets('a maximum world is not offered a further tier',
         (tester) async {
-      // Level 6 is the cap, so there is nothing to preview and **no button**.
+      // The top tier is the cap, so there is nothing to preview and **no
+      // button**. Derived from `Planet.maxLevel`: this test pinned the literal 6
+      // and adding a seventh tier offered a preview from a world that should have
+      // been the ceiling.
       // The first version of this test tapped the button and got
       // `WidgetController._getElementPoint` on an empty finder — which reads as
       // a crash in the screen rather than the truth, which is that the control
@@ -276,10 +279,10 @@ void main() {
       // This also means the gate inside `_showLevelPreview` is now unreachable
       // from the UI. It is kept because the method is a valid thing to call, but
       // the contract worth pinning is the one a player can observe.
-      await pump(tester, world(level: 6), pilot());
+      await pump(tester, world(level: Planet.maxLevel), pilot());
       expect(find.text('What does this give me?'), findsNothing,
-          reason:
-              'a Citadel cannot be upgraded further, so it offers no preview');
+          reason: 'the top tier cannot be upgraded further, so it offers no '
+              'preview');
       expect(tester.takeException(), isNull);
     });
   });
