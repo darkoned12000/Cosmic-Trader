@@ -271,6 +271,18 @@ class NpcMemory {
   /// lapses, so NPCs don't spin on doomed routes built from stale prices.
   final Map<String, int> failedRoutes;
 
+  /// Sectors whose deployed drones turned this pilot away (sector id → epoch
+  /// ms). A retreat that is not remembered is a loop: the goal still points
+  /// past the screen, so next tick paths straight back into it, retreats
+  /// again, and burns the session down one warp at a time. Same shape as a
+  /// failed trade route, same 5-minute cooldown, separate map because the
+  /// keys mean different things and sharing one would let a screen
+  /// suppress a trade route or vice versa.
+  final Map<int, int> blockedScreens;
+
+  /// Cooldown before a blocked sector becomes eligible again.
+  static const Duration screenBlockCooldown = Duration(minutes: 5);
+
   /// Cooldown before a failed route becomes eligible again.
   static const Duration routeCooldown = Duration(minutes: 5);
 
@@ -313,6 +325,7 @@ class NpcMemory {
     this.lastTradeTime,
     this.lastBankTime,
     this.failedRoutes = const {},
+    this.blockedScreens = const {},
     this.vendettas = const {},
     this.profitableRoutes = const {},
   });
@@ -328,6 +341,7 @@ class NpcMemory {
     DateTime? lastTradeTime,
     DateTime? lastBankTime,
     Map<String, int>? failedRoutes,
+    Map<int, int>? blockedScreens,
     Map<String, VendettaRecord>? vendettas,
     Map<String, int>? profitableRoutes,
   }) {
@@ -340,6 +354,7 @@ class NpcMemory {
       lastTradeTime: lastTradeTime ?? this.lastTradeTime,
       lastBankTime: lastBankTime ?? this.lastBankTime,
       failedRoutes: failedRoutes ?? this.failedRoutes,
+      blockedScreens: blockedScreens ?? this.blockedScreens,
       vendettas: vendettas ?? this.vendettas,
       profitableRoutes: profitableRoutes ?? this.profitableRoutes,
     );
@@ -446,6 +461,50 @@ class NpcMemory {
     return {
       for (final entry in failedRoutes.entries)
         if (now - entry.value < routeCooldown.inMilliseconds) entry.key,
+    };
+  }
+
+  /// Records a deployed drones that turned this pilot away, starting its
+  /// cooldown. Expired entries prune on write and the map caps at
+  /// [maxBlockedScreens]: without the cap a pilot threading a screened
+  /// region all session accumulates sectors the same way busy traders
+  /// accumulated route keys before their cap.
+  NpcMemory withBlockedScreen(int sectorId, {int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    final updated = Map<int, int>.from(blockedScreens);
+    updated[sectorId] = now;
+    updated.removeWhere((k, at) =>
+        k != sectorId && now - at >= screenBlockCooldown.inMilliseconds);
+    while (updated.length > maxBlockedScreens) {
+      final victim =
+          updated.keys.firstWhere((k) => k != sectorId, orElse: () => sectorId);
+      if (victim == sectorId) break;
+      updated.remove(victim);
+    }
+    return copyWith(blockedScreens: updated);
+  }
+
+  /// Cap on remembered screens (mirrors the route-key caps above).
+  static const int maxBlockedScreens = 50;
+
+  /// True when [sectorId]'s screen turned this pilot away within
+  /// [screenBlockCooldown]. Stale entries read as open — a screen that
+  /// burned a pilot five minutes ago may be gone, redeployed, or
+  /// re-crewed by now, and permanent avoidance would strand goals behind
+  /// screens that no longer exist.
+  bool isScreenBlocked(int sectorId, {int? nowMs}) {
+    final at = blockedScreens[sectorId];
+    if (at == null) return false;
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return now - at < screenBlockCooldown.inMilliseconds;
+  }
+
+  /// Live (unexpired) blocked sectors, for pathfinding to bend around.
+  Set<int> coolingScreens({int? nowMs}) {
+    final now = nowMs ?? DateTime.now().millisecondsSinceEpoch;
+    return {
+      for (final entry in blockedScreens.entries)
+        if (now - entry.value < screenBlockCooldown.inMilliseconds) entry.key,
     };
   }
 
@@ -633,9 +692,34 @@ class NpcMemory {
       'lastTradeTime': lastTradeTime?.toIso8601String(),
       'lastBankTime': lastBankTime?.toIso8601String(),
       'failedRoutes': failedRoutes.map((k, v) => MapEntry(k, v)),
+      'blockedScreens': blockedScreens.map((k, v) => MapEntry(k.toString(), v)),
       'vendettas': vendettas.map((k, v) => MapEntry(k, v.toJson())),
       'profitableRoutes': profitableRoutes.map((k, v) => MapEntry(k, v)),
     };
+  }
+
+  /// Reads the blocked-screens map, dropping anything unparseable.
+  ///
+  /// Int keys arrive as strings because JSON object keys always are. A key that
+  /// does not parse -- or a value that is not a number -- is dropped rather than
+  /// trusted: memory that cannot be read is forgotten, which is safe because the
+  /// worst case is one more attempt at a screen that already turned this pilot
+  /// away once.
+  static Map<int, int> _blockedScreensFromJson(Map? raw) {
+    final out = <int, int>{};
+    if (raw == null) return out;
+    for (final entry in raw.entries) {
+      // `is` checks, never `as` casts: a corrupt value must be *dropped*, and a
+      // cast throws instead of dropping — which would take the whole universe
+      // down on load for one bad map entry.
+      final key =
+          entry.key is String ? int.tryParse(entry.key as String) : null;
+      final rawValue = entry.value;
+      final value = rawValue is num ? rawValue.toInt() : null;
+      if (key == null || value == null) continue;
+      out[key] = value;
+    }
+    return out;
   }
 
   factory NpcMemory.fromJson(Map<String, dynamic> json) {
@@ -674,6 +758,11 @@ class NpcMemory {
             (k, v) => MapEntry(k as String, (v as num).toInt()),
           ) ??
           const {},
+      // Absent on pre-screen saves, which read as "never been turned away"
+      // rather than as a corrupt map. Int keys arrive as strings because JSON
+      // object keys always are; a key that does not parse is dropped, not
+      // trusted.
+      blockedScreens: _blockedScreensFromJson(json['blockedScreens'] as Map?),
       vendettas: (json['vendettas'] as Map?)?.map(
             (k, v) => MapEntry(
               k as String,

@@ -300,6 +300,27 @@ class Planet {
   /// the infusion can be deferred indefinitely. This is the same lesson as
   /// `productionRemainder` and `Port.regenRemainder`, and it is on the model
   /// rather than in the tick for that reason.
+  /// Ticks until which this world will not sell again.
+  ///
+  /// **On the model rather than in the tick**, for the same reason
+  /// [colonistTimer] is: a countdown the tick owns and the save does not is a
+  /// countdown that resets to zero on every reload, which for a sell cadence
+  /// means "how much did this colony export" is unanswerable and the cadence is
+  /// unmeasurable. It is the `productionRemainder` lesson, third cousin.
+  ///
+  /// **A stamp, not a countdown**, so a world that was never sold from does not
+  /// come due every tick while it has nothing to sell — the tick re-stamps it
+  /// whether or not an order was placed.
+  int colonySellTimer;
+
+  /// Whether this world is due to sell, at [tick].
+  ///
+  /// **Read-only, and it is a comparison rather than a decrement.** A getter that
+  /// advanced the timer would bank the delay as a side effect of being asked
+  /// whether a sale is due, which is the per-tick-getter trap: the number looks
+  /// right and the side effect is the bug.
+  bool sellTimerDue(int tick) => tick >= colonySellTimer;
+
   int colonistTimer;
 
   /// Ticks between infusions. Defaults to [colonistInfusionTicks]; kept per-world
@@ -358,6 +379,8 @@ class Planet {
     this.productionTimer = 0,
     this.spawnInterval = 10,
     this.colonistTimer = 0,
+    this.colonySellTimer = 0,
+    this.garrisonLockedUntil = 0,
     this.colonistInterval = colonistInfusionTicks,
     this.garrisonDrones = 0,
     this.isBackupHomeworld = false,
@@ -567,6 +590,8 @@ class Planet {
       'spawnInterval': spawnInterval,
       'garrisonDrones': garrisonDrones,
       'colonistTimer': colonistTimer,
+      'colonySellTimer': colonySellTimer,
+      'garrisonLockedUntil': garrisonLockedUntil,
       'colonistInterval': colonistInterval,
       'isBackupHomeworld': isBackupHomeworld,
       'isDestroyed': isDestroyed,
@@ -663,6 +688,8 @@ class Planet {
       spawnInterval: json['spawnInterval'] as int? ?? 10,
       garrisonDrones: json['garrisonDrones'] as int? ?? 0,
       colonistTimer: json['colonistTimer'] as int? ?? 0,
+      colonySellTimer: json['colonySellTimer'] as int? ?? 0,
+      garrisonLockedUntil: json['garrisonLockedUntil'] as int? ?? 0,
       colonistInterval:
           json['colonistInterval'] as int? ?? colonistInfusionTicks,
       isBackupHomeworld: json['isBackupHomeworld'] as bool? ?? false,
@@ -1573,6 +1600,52 @@ class Planet {
   /// The Citadel level that unlocks the drone garrison.
   static const int combatComputerLevel = 2;
 
+  /// Ticks a garrison assignment is locked for after it is changed.
+  ///
+  /// ## Why this exists: the garrison was free to re-strip
+  ///
+  /// The garrison is carved out of `storedDrones` and `availableDrones` is
+  /// `storedDrones - activeGarrison`, so **garrisoned drones are drones you
+  /// cannot load onto your ship** — defence and offence compete for the same
+  /// resource, visibly, and that is exactly the trade-off a citadel tier is
+  /// supposed to present.
+  ///
+  /// But `assignGarrison` was instant and free, so that trade-off was not a
+  /// decision at all: a pilot facing an invasion could re-strip the garrison the
+  /// moment it saw the attacker, hold nothing, and lose nothing. **A commitment
+  /// nobody is committed to is not a commitment.**
+  ///
+  /// ## Why a cooldown and not a cost
+  ///
+  /// A credit cost would need an NPC economy to price against and would make the
+  /// garrison a purchase rather than a posting — which is a different mechanic,
+  /// and this field is about *timing*. A cooldown needs no economy and it makes
+  /// the garrison legible on the colony card as "you can change this in 40s",
+  /// which is the information a player needs to decide at all.
+  ///
+  /// **Persisted, and that is not optional.** A lock that resets on reload is
+  /// worse than no lock: a player who quits and reopens during an invasion gets
+  /// a free re-strip, and the one case the lock exists for is the one case it
+  /// fails. This is `productionRemainder`'s lesson for the third time — a
+  /// commitment the save does not carry is not a commitment.
+  static const int garrisonCommitTicks = 120;
+
+  /// Tick at which this world's garrison may next be changed.
+  ///
+  /// **A stamp rather than a countdown**, for the reason `colonistTimer` is: a
+  /// stored decrement is a decrement somebody has to run, and there are already
+  /// three of those.
+  int garrisonLockedUntil;
+
+  /// Whether the garrison may be changed at [tick].
+  bool garrisonCommitDue(int tick) => tick >= garrisonLockedUntil;
+
+  /// How many ticks remain before the garrison may change, at [tick].
+  int garrisonCommitRemaining(int tick) {
+    final left = garrisonLockedUntil - tick;
+    return left < 0 ? 0 : left;
+  }
+
   /// Assigns up to [count] drones to the garrison. Returns what was assigned.
   ///
   /// Clamped twice on purpose: to the tier (`canGarrison`), and to what the world
@@ -1591,6 +1664,24 @@ class Planet {
     final room = storedDrones;
     garrisonDrones = count < room ? count : room;
     return activeGarrison;
+  }
+
+  /// Assigns [count] drones to the garrison and **locks it** for
+  /// [garrisonCommitTicks].
+  ///
+  /// This is the method a caller should use. [assignGarrison] remains for the
+  /// cases where the lock is wrong — a breach stripping a garrison it has
+  /// already lost, `destroy()` zeroing a world, and a load migrating a legacy
+  /// save whose garrison has no stamp. **A garrison taken by force is not a
+  /// posting you chose**, so it does not start a commitment clock; that is the
+  /// distinction the two methods exist to express, and it is why this is a
+  /// separate entry point rather than a flag on the original.
+  int commitGarrison(int count, {required int tick}) {
+    final assigned = assignGarrison(count);
+    if (assigned > 0) {
+      garrisonLockedUntil = tick + garrisonCommitTicks;
+    }
+    return assigned;
   }
 
   /// Removes up to [amount] of [commodity] from the **working store** and returns

@@ -14,16 +14,19 @@ import 'package:cosmic_trader/widgets/hacking_widget.dart';
 import 'package:cosmic_trader/widgets/port_combat_screen.dart';
 import 'package:cosmic_trader/widgets/buy_port_dialog.dart';
 import 'package:cosmic_trader/widgets/port_trade_view.dart';
+import 'package:cosmic_trader/widgets/trade_route_widget.dart';
 import 'package:cosmic_trader/data/models/reputation.dart';
 
 class PortScreen extends StatefulWidget {
   final Player player;
   final Function(Player) onPlayerUpdate;
+  final void Function(TradeRouteConfig config)? onExecuteTradeRoute;
 
   const PortScreen({
     super.key,
     required this.player,
     required this.onPlayerUpdate,
+    this.onExecuteTradeRoute,
   });
 
   @override
@@ -45,7 +48,9 @@ class _PortScreenState extends State<PortScreen> {
   static const _maxHackSessionAttempts = 5;
 
   Timer? _saveTimer;
+  Timer? _refreshTimer;
   bool _dirty = false;
+  bool _refreshing = false;
 
   // The parent persists player updates asynchronously. Keep the latest hack
   // state locally so the port UI updates immediately after a failed session.
@@ -56,6 +61,10 @@ class _PortScreenState extends State<PortScreen> {
   void initState() {
     super.initState();
     _loadUniverse();
+    _refreshTimer = Timer.periodic(
+      const Duration(seconds: 2),
+      (_) => _refreshUniverse(),
+    );
   }
 
   @override
@@ -69,6 +78,7 @@ class _PortScreenState extends State<PortScreen> {
 
   @override
   void dispose() {
+    _refreshTimer?.cancel();
     _saveTimer?.cancel();
     _flushSave();
     super.dispose();
@@ -94,6 +104,23 @@ class _PortScreenState extends State<PortScreen> {
     sector.port = updatedPort;
     if (mounted) setState(() {});
     _scheduleSave();
+  }
+
+  Future<void> _refreshUniverse() async {
+    if (!mounted || _refreshing) return;
+    _refreshing = true;
+    try {
+      if (_dirty) await _flushSave();
+      final sectors = await UniverseStorage.instance.loadUniverse();
+      if (mounted) {
+        setState(() {
+          _allSectors = sectors;
+        });
+      }
+    } catch (_) {
+    } finally {
+      _refreshing = false;
+    }
   }
 
   Future<void> _loadUniverse() async {
@@ -617,6 +644,9 @@ class _PortScreenState extends State<PortScreen> {
       maxHackAttempts: _maxHackAttempts,
       hackBannedUntilTick: _hackBanUntilTick,
       onBanExpired: () => setState(() {}),
+      currentSectorId: widget.player.currentSectorId,
+      allSectors: _allSectors,
+      onExecuteTradeRoute: widget.onExecuteTradeRoute,
     );
   }
 }

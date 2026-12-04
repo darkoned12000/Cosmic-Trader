@@ -104,6 +104,29 @@ class PlanetTradeService {
   /// next.
   static final Map<String, int> indemnityOwed = {};
 
+  /// The commodities a planet can actually **sell**.
+  ///
+  /// **Three, and drones and colonists are not among them.** Drones cannot be
+  /// sold at all (`DECISION — no selling drones` in `planets.md`): the only way
+  /// one becomes credits is the emporium, in a fixed lot, against a `maxDrones`
+  /// ceiling. Colonists are not a commodity either — they come from your capital
+  /// priced by distance, and a "market" for them would be a second price for the
+  /// same people.
+  ///
+  /// **This was `_marketCommodities`, private to the market panel**, and it
+  /// needed to exist in two places at once: the panel renders a row per
+  /// commodity, and `NpcColonyService` picks one to sell. A second copy in the
+  /// service would be three strings that could drift from the panel's three, and
+  /// the drift would read as "the NPC sold something the player cannot" — the
+  /// class of bug this project keeps paying for. **A shared private helper is
+  /// forced out by a split, and that is the signal to promote it rather than
+  /// copy it.**
+  static const List<String> sellableCommodities = [
+    'minerals',
+    'organics',
+    'industrial',
+  ];
+
   /// Takes and clears what is owed to [playerId].
   ///
   /// Draining rather than reading is load-bearing. A getter that only reads

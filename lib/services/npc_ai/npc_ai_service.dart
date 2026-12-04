@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/foundation.dart';
+import 'package:cosmic_trader/data/models/game_settings.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/reputation.dart';
 import 'package:cosmic_trader/data/models/commodity.dart';
@@ -16,6 +17,7 @@ import 'package:cosmic_trader/services/repopulation_service.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
 import 'package:cosmic_trader/services/game_event_log.dart';
 import 'package:cosmic_trader/services/npc_ai/banking_ai.dart';
+import 'package:cosmic_trader/services/sector_screen_encounter.dart';
 import 'package:cosmic_trader/services/npc_ai/combat_service.dart';
 import 'package:cosmic_trader/services/npc_ai/npc_death_cries.dart';
 import 'package:cosmic_trader/services/npc_ai/npc_goal.dart';
@@ -72,10 +74,20 @@ class NpcAiService {
   static void clearSignalsForTest() => _activeDistressSignals.clear();
 
   /// Sectors at or below this id are safe zones (no attacks allowed).
-  /// Mirrors [GameSettings.fedSpaceEnd]; the shell syncs it at startup
-  /// because universe size can move the real boundary (a hardcoded 10
-  /// policed the wrong sectors on any other setting).
-  static int safeZoneEnd = 10;
+  ///
+  /// Mirrors [GameSettings.fedSpaceEnd], which is the game's own notion of the
+  /// Federation border; the shell syncs it at startup because universe size can
+  /// move the real boundary (a hardcoded value policed the wrong sectors on any
+  /// other setting).
+  ///
+  /// **Derived from the settings default rather than typed beside it.** This
+  /// static defaulted to 10 while `GameSettings.defaults().fedSpaceEnd` is 9,
+  /// so any code reading the static before the shell synced it policed one
+  /// sector more than the player-side rule did — two halves of one border
+  /// disagreeing by exactly the case nobody was looking at. **A mirrored
+  /// constant is a second implementation**; read the value the model already
+  /// names.
+  static int safeZoneEnd = GameSettings.defaults().fedSpaceEnd;
 
   static bool _isSafeZone(int sectorId) => sectorId <= safeZoneEnd;
 

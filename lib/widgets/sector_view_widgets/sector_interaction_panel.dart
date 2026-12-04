@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart' hide Hero;
 import 'package:cosmic_trader/core/faction_colors.dart';
+import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/core/ui_scale.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/game_settings.dart';
@@ -37,19 +38,13 @@ class SectorInteractionPanel extends StatefulWidget {
   final int fedSpaceEnd;
   final VoidCallback? onLandOnPlanet;
 
-  /// The sector's drone screen, rendered as the first block inside this card.
+  /// Opens the Sector Actions dialog, for the drone-screen row's DEPLOY button.
   ///
-  /// **A slot rather than a seventh section.** A drone screen is sector content --
-  /// it is a thing *in* the sector, like a port or a world -- so it belongs under
-  /// Sector Contents rather than beside it. The alternative was a standalone
-  /// "Drone Screen" panel, which made this screen's section list something other
-  /// than the six it is meant to be, and made the mistake *worse*: it was mounted
-  /// in the mobile layout only, so tablet and desktop showed no way to raise a
-  /// screen at all.
-  ///
-  /// Passed as a widget rather than three callbacks so this panel stays ignorant
-  /// of the deployment rules -- the screen owns the write, as it does everywhere.
-  final Widget? droneScreen;
+  /// **A callback rather than the dialog itself.** This panel is mounted inside
+  /// that dialog's parent, and a widget that could open a modal containing itself
+  /// is a cycle nobody needs. Null hides the control rather than showing a dead
+  /// one -- see [_interactionButtons].
+  final VoidCallback? onOpenSectorActions;
 
   /// Universe settings, for post-death clone reissue in player combat and for
   final GameSettings settings;
@@ -66,7 +61,7 @@ class SectorInteractionPanel extends StatefulWidget {
     this.onRefreshNpcs,
     this.fedSpaceEnd = 0,
     this.onLandOnPlanet,
-    this.droneScreen,
+    this.onOpenSectorActions,
     required this.settings,
   });
 
@@ -91,6 +86,50 @@ class _SectorInteractionPanelState extends State<SectorInteractionPanel> {
   List<_SectorEntry> _getEntries() {
     final entries = <_SectorEntry>[];
     final s = widget.currentSector;
+
+    // The deployed drones holding this sector, as an **entry**.
+    //
+    // **This is where "everyone can see the drones" is actually delivered.** It
+    // used to be reachable only through the Sector Actions button, which means a
+    // pilot had to already know it existed before they could see a rival holding
+    // the sector they had just warped into -- and the contents list is the one
+    // place that already answers "what is in here".
+    //
+    // Gated on [Sector.hasDroneScreen], never on `sectorDrones > 0`, because
+    // drones with no owner are exactly the phantom threat that predicate exists
+    // to reject, and a row in the contents list claiming an enemy garrison that
+    // does not exist is worse than no row.
+    //
+    // Ordered **first**, ahead of the hazard: a screen is something you may have
+    // to deal with, and the hazard is scenery.
+    if (s.hasDroneScreen) {
+      final owner = s.sectorDroneOwner!;
+      final mine = owner == widget.player.faction;
+      final toll = s.droneTollCredits;
+      entries.add(_SectorEntry(
+        id: 'screen_${s.id}',
+        type: _EntryType.droneScreen,
+        label: mine
+            ? 'YOUR DEPLOYED DRONES'
+            : '${owner.displayName} DEPLOYED DRONES',
+        // **The toll is quoted in the detail, not just named in the row.** A
+        // toll screen's whole proposition is a number the reader can weigh
+        // against a fight, and a row that said only "TOLL" would be a category
+        // rather than a fact.
+        detail: mine
+            ? '${compact(s.sectorDrones)} drones  •  ${s.droneStance.name}'
+            : '${compact(s.sectorDrones)} drones  •  '
+                '${s.droneStance.name}'
+                '${toll > 0 ? '  •  ${compact(toll)} cr toll' : ''}',
+        // **Fixed white, matching the tactical-map marker and its legend.**
+        // This used to be `factionColor(owner)`, and a Vinari screen read as a
+        // Hardware Emporium at a glance -- deep purple against deepPurpleAccent.
+        // Whose the screen is lives in the label, where words have room for it;
+        // the colour only has to say *that* a screen is here.
+        color: Colors.white,
+        icon: mine ? Icons.hexagon_outlined : Icons.shield_outlined,
+      ));
+    }
 
     if (s.navHaz) {
       entries.add(_SectorEntry(
@@ -563,10 +602,11 @@ class _SectorInteractionPanelState extends State<SectorInteractionPanel> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          if (widget.droneScreen != null) ...[
-            widget.droneScreen!,
-            Divider(height: 1, color: cs.outline.withValues(alpha: 0.2)),
-          ],
+          // The deployed drones used to render here, as a slot above this header.
+          // It now lives in `SectorActionsDialog`: the reason was space, and the
+          // reason it needed a *button* rather than a smaller panel is that a
+          // count you have to go looking for is not a warning -- so the button
+          // carries the count, and see `sectorActionsSummary`.
           Container(
             padding: const EdgeInsets.all(12),
             decoration: BoxDecoration(
@@ -689,7 +729,9 @@ class _SectorInteractionPanelState extends State<SectorInteractionPanel> {
           ),
           const SizedBox(height: 4),
           Text(
-            'No ships, hazards, or anomalies detected.',
+            // "screens" is in this list because a deployed drones is now an entry: a pilot
+            // reading "SECTOR CLEAR" must not have a live garrison one row below.
+            'No ships, deployed drones, hazards, or anomalies detected.',
             style: TextStyle(
               color: Colors.white54,
               fontSize: 11,
@@ -791,6 +833,43 @@ class _SectorInteractionPanelState extends State<SectorInteractionPanel> {
   }
 
   Widget _interactionButtons(_SectorEntry entry) {
+    // The deployed drones gets its own branch, and it has to.
+    //
+    // **Without one it would fall through to the default below and render SCAN,
+    // HAIL and ATTACK** -- all three of which are wrapped in
+    // `if (entry.npcShip case final npc?)` and so are no-ops for an entry that is
+    // not a ship. That is the Attack-button defect in its purest form: three live
+    // controls that accept a tap and do nothing, on the one row a pilot reads
+    // when deciding whether to fight. This is also why the default branch below is
+    // a `switch` rather than the `if`-chain it used to be.
+    switch (entry.type) {
+      case _EntryType.droneScreen:
+        // **One button, not two.** The first version rendered `DEPLOY` always and
+        // *addeditionally* `DEPLOY UNAVAILABLE` when there was no handler -- so the
+        // unavailable case shipped a live-looking control that did nothing beside
+        // the honest one. That is the Attack-button defect with a second button
+        // next to it: worse than either choice alone.
+        final canOpen = widget.onOpenSectorActions != null;
+        return Wrap(
+          spacing: 6,
+          runSpacing: 4,
+          children: [
+            _interactionButton(
+              icon: Icons.hexagon_outlined,
+              label: canOpen ? 'DEPLOY' : 'DEPLOY UNAVAILABLE',
+              color: entry.color,
+              onTap: canOpen ? () => widget.onOpenSectorActions!() : () {},
+            ),
+          ],
+        );
+      case _EntryType.planet:
+        break;
+      case _EntryType.hazard:
+      case _EntryType.anomaly:
+      case _EntryType.npc:
+        break;
+    }
+
     if (entry.type == _EntryType.planet) {
       return Wrap(
         spacing: 6,
@@ -891,7 +970,7 @@ class _SectorInteractionPanelState extends State<SectorInteractionPanel> {
   }
 }
 
-enum _EntryType { hazard, anomaly, npc, planet }
+enum _EntryType { droneScreen, hazard, anomaly, npc, planet }
 
 class _SectorEntry {
   final String id;

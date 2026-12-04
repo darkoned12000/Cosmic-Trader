@@ -9,7 +9,7 @@ import 'package:cosmic_trader/widgets/sector_view_widgets/action_log_panel.dart'
 import 'package:cosmic_trader/widgets/sector_view_widgets/action_log_provider.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/sector_interaction_panel.dart';
 import 'package:cosmic_trader/core/number_format.dart';
-import 'package:cosmic_trader/widgets/sector_view_widgets/sector_screen_panel.dart';
+import 'package:cosmic_trader/widgets/sector_view_widgets/sector_actions_button.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/ship_status_summary.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/communications_panel.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/tactical_map.dart';
@@ -53,9 +53,26 @@ class _SectorViewState extends State<SectorView> {
   // NEW: This is the state variable that connects the TacticalMap to the WarpConsole
   int? _selectedWarpTargetId;
 
+  /// The player's current state, as far as this screen is concerned.
+  ///
+  /// **`Player` is immutable and `widget.player` is a snapshot**, so this is a
+  /// real cache and not a convenience. It is the fix for a read-modify-write
+  /// that *created drones*: `_applyScreen` computed the new drone count from
+  /// `widget.player`, published it upward, and the parent rebuilt -- but a second
+  /// tap arriving before that rebuild read the same stale base, subtracted the
+  /// drones a recall had already returned, and handed the pilot 500 drones that
+  /// had never left the ship. Repeated taps made it unbounded.
+  ///
+  /// The sector has the mirror-image property and needed no such guard: storage
+  /// shares one object graph, so `sector.sectorDrones` is mutated in place and
+  /// every writer sees the last value. This asymmetry is the whole reason one of
+  /// these needed a cache and the other did not.
+  late Player _player;
+
   @override
   void initState() {
     super.initState();
+    _player = widget.player;
     ActionLogProvider.global.system('Sector View V2 initialized');
     _loadUniverse();
     // Repaint whenever *anything* writes the universe, wherever it was written
@@ -111,6 +128,16 @@ class _SectorViewState extends State<SectorView> {
   @override
   void didUpdateWidget(SectorView oldWidget) {
     super.didUpdateWidget(oldWidget);
+    // Adopt the incoming player as this screen's current copy.
+    //
+    // **`Player` is immutable, so this is the only current version there is** --
+    // `widget.player` is a snapshot from the parent's last build, and a write
+    // this screen publishes does not change it until the parent rebuilds. Every
+    // mutating handler therefore reads [_player] and publishes a new one here,
+    // so two transactions in quick succession *chain* instead of both computing
+    // from the same stale base.
+    _player = widget.player;
+
     if (oldWidget.player.currentSectorId != widget.player.currentSectorId) {
       // A warp moves the player, and the destination may have been written by
       // anything, so go to disk rather than trusting the mount-time list.
@@ -146,13 +173,12 @@ class _SectorViewState extends State<SectorView> {
   }
 
   List<NpcShip> get _npcsInSector => widget.npcs
-      .where((n) => n.currentSectorId == widget.player.currentSectorId)
+      .where((n) => n.currentSectorId == _player.currentSectorId)
       .toList();
 
   void _updateCurrentSector() {
     if (_allSectors.isEmpty) return;
-    final match =
-        _allSectors.where((s) => s.id == widget.player.currentSectorId);
+    final match = _allSectors.where((s) => s.id == _player.currentSectorId);
     if (match.isEmpty) {
       _refreshUniverse();
       return;
@@ -170,21 +196,20 @@ class _SectorViewState extends State<SectorView> {
   Future<void> _warpTo(int targetSectorId) async {
     final target = _allSectors.firstWhere((s) => s.id == targetSectorId);
 
-    if (!EnergyService.canMove(widget.player)) {
+    if (!EnergyService.canMove(_player)) {
       ActionLogProvider.global
           .error('Solar Array deployed — retract it before warping');
       return;
     }
 
-    final warpCost = EnergyService.warpCost(widget.player);
-    if (!widget.player.hasEnergy(warpCost)) {
+    final warpCost = EnergyService.warpCost(_player);
+    if (!_player.hasEnergy(warpCost)) {
       ActionLogProvider.global
           .error('Insufficient energy to warp ($warpCost required)');
       return;
     }
 
-    final updatedPlayer =
-        widget.player.spendEnergy(warpCost).warpTo(targetSectorId);
+    final updatedPlayer = _player.spendEnergy(warpCost).warpTo(targetSectorId);
 
     final sectorName = _currentSector?.name ?? 'Unknown';
     ActionLogProvider.global
@@ -195,10 +220,13 @@ class _SectorViewState extends State<SectorView> {
       _selectedWarpTargetId = null;
     });
 
+    // A warp spends energy, so the published player is the current one. See
+    // [_player]: the next transaction must not compute from the pre-warp copy.
+    _player = updatedPlayer;
     widget.onPlayerUpdate(updatedPlayer);
   }
 
-  /// Writes the sector's drone screen and persists it.
+  /// Writes the sector's deployed drones and persists it.
   ///
   /// **One method for deploy, recall and stance**, because they are one
   /// transaction: moving drones changes what is aboard, and a stance change on an
@@ -216,21 +244,57 @@ class _SectorViewState extends State<SectorView> {
     final sector = _currentSector;
     if (sector == null) return;
 
+    // **Sectors 1-10 are safe zones — no contract to murder there.** A
+    // toll booth, a warlord's smile, or a hail-me-I'm-an-offensive-garrison
+    // all belong beyond the border. Anything that walks in is taken as-is.
+    // Without the outer guard, a player who re-lands in FED space keeps their
+    // deployed drones from a previous non-FED session silently in place. The
+    // guard is on the *deploy action*, not on the sector's label, because a
+    // commander has to be able to explain why a particular number is always
+    // the wrong number.
+    if (widget.fedSpaceEnd > 0 && sector.id <= widget.fedSpaceEnd) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text(
+              'Deployed drones are not allowed in the safe zone (sectors '
+              '1–10).',
+            ),
+          ),
+        );
+      }
+      return;
+    }
+
     final before = sector.sectorDrones;
     final moved = deployed - before;
-    final updatedPlayer = widget.player.copyWith(
-      drones: (widget.player.drones - moved).clamp(0, widget.player.maxDrones),
+    // **Computed from [_player], not `widget.player`** -- see its doc comment.
+    // The clamp is the floor, not decoration: a negative drone count would be a
+    // nonsense figure on the HUD and then the space budget for every later
+    // purchase.
+    final updatedPlayer = _player.copyWith(
+      drones: (_player.drones - moved).clamp(0, _player.maxDrones),
     );
 
+    // **The stance is stored whatever the count.** There is no "stand down"
+    // stance to fall back to any more -- `hasDroneScreen` answers whether a screen
+    // exists, and a world that stands a screen up again should find its last
+    // choice intact rather than silently reset to a toll.
     sector.sectorDrones = deployed.clamp(0, 1 << 30);
-    sector.droneStance = deployed > 0 ? stance : DroneStance.none;
+    sector.droneStance = stance;
 
-    // **The owner follows the drones.** Leaving drones and nobody owning them is
-    // the one state `hasDroneScreen` exists to reject, so the write must never be
-    // able to produce it. And a faction's own screen is not that faction's
-    // problem, so yours is stored as yours.
-    sector.sectorDroneOwner = deployed > 0 ? updatedPlayer.faction : null;
+    // **The owner stays whoever deployed last, even at zero drones.** An
+    // earlier version cleared the owner on stand-down, which orphaned
+    // uncollected toll revenue: money earned, with nobody allowed to collect
+    // it. `hasDroneScreen` still answers whether a screen *exists* -- owner
+    // with zero drones renders as nothing everywhere -- so keeping the owner
+    // changes no display, it only keeps the revenue collectible. Same reason
+    // the stance is remembered rather than reset.
+    sector.sectorDroneOwner = updatedPlayer.faction;
 
+    // **Adopt before publishing**, so a second tap in the same frame chains from
+    // this result rather than from the parent's older copy.
+    _player = updatedPlayer;
     widget.onPlayerUpdate(updatedPlayer);
     if (mounted) setState(() {});
     await _persistSector(sector);
@@ -240,12 +304,10 @@ class _SectorViewState extends State<SectorView> {
   Future<void> _deployDrones(int count) {
     final sector = _currentSector;
     if (sector == null) return Future<void>.value();
-    final target = count.clamp(0, sector.sectorDrones + widget.player.drones);
+    final target = count.clamp(0, sector.sectorDrones + _player.drones);
     return _applyScreen(
       deployed: target,
-      stance: sector.droneStance == DroneStance.none
-          ? DroneStance.defensive
-          : sector.droneStance,
+      stance: sector.droneStance,
       logLine: 'Drone screen in ${sector.name} set to '
           '${compact(target)} (${sector.droneStance.name})',
     );
@@ -257,7 +319,7 @@ class _SectorViewState extends State<SectorView> {
     final target = count.clamp(0, sector.sectorDrones);
     return _applyScreen(
       deployed: target,
-      stance: target > 0 ? sector.droneStance : DroneStance.none,
+      stance: sector.droneStance,
       logLine: target > 0
           ? 'Recalled ${sector.sectorDrones - target} drones from '
               '${sector.name}'
@@ -342,7 +404,7 @@ class _SectorViewState extends State<SectorView> {
             child: TacticalMap(
               currentSector: _currentSector!,
               allSectors: _allSectors,
-              player: widget.player,
+              player: _player,
               npcs: widget.npcs,
               // NEW: Listen for taps on the tactical map
               onWarpTargetSelected: (targetId) {
@@ -356,28 +418,23 @@ class _SectorViewState extends State<SectorView> {
           SectorInteractionPanel(
             currentSector: _currentSector!,
             npcs: _npcsInSector,
-            player: widget.player,
+            player: _player,
             onPlayerUpdate: widget.onPlayerUpdate,
             onRefreshNpcs: widget.onRefreshNpcs,
             fedSpaceEnd: widget.fedSpaceEnd,
             settings: widget.settings,
             onLandOnPlanet: widget.onOpenPlanet,
-            droneScreen: SectorScreenPanel(
-              sector: _currentSector!,
-              player: widget.player,
-              onDeploy: _deployDrones,
-              onRecall: _recallDrones,
-              onStanceChange: _setStance,
-              framed: false,
-            ),
+            onOpenSectorActions: _openSectorActions,
           ),
           const SizedBox(height: 12),
-          ShipStatusSummary(player: widget.player),
+          _sectorActionsButton(),
+          const SizedBox(height: 12),
+          ShipStatusSummary(player: _player),
           const SizedBox(height: 12),
           WarpConsole(
             currentSector: _currentSector!,
             allSectors: _allSectors,
-            player: widget.player,
+            player: _player,
             onWarp: _warpTo,
             // NEW: Pass the selected ID down to the WarpConsole
             highlightedSectorId: _selectedWarpTargetId,
@@ -418,7 +475,7 @@ class _SectorViewState extends State<SectorView> {
                       child: TacticalMap(
                         currentSector: _currentSector!,
                         allSectors: _allSectors,
-                        player: widget.player,
+                        player: _player,
                         npcs: widget.npcs,
                         // NEW: Listen for taps on the tactical map
                         onWarpTargetSelected: (targetId) {
@@ -432,7 +489,7 @@ class _SectorViewState extends State<SectorView> {
                     WarpConsole(
                       currentSector: _currentSector!,
                       allSectors: _allSectors,
-                      player: widget.player,
+                      player: _player,
                       onWarp: _warpTo,
                       // NEW: Pass the selected ID down to the WarpConsole
                       highlightedSectorId: _selectedWarpTargetId,
@@ -441,21 +498,16 @@ class _SectorViewState extends State<SectorView> {
                     SectorInteractionPanel(
                       currentSector: _currentSector!,
                       npcs: _npcsInSector,
-                      player: widget.player,
+                      player: _player,
                       onPlayerUpdate: widget.onPlayerUpdate,
                       onRefreshNpcs: widget.onRefreshNpcs,
                       fedSpaceEnd: widget.fedSpaceEnd,
                       onLandOnPlanet: widget.onOpenPlanet,
+                      onOpenSectorActions: _openSectorActions,
                       settings: widget.settings,
-                      droneScreen: SectorScreenPanel(
-                        sector: _currentSector!,
-                        player: widget.player,
-                        onDeploy: _deployDrones,
-                        onRecall: _recallDrones,
-                        onStanceChange: _setStance,
-                        framed: false,
-                      ),
                     ),
+                    const SizedBox(height: 12),
+                    _sectorActionsButton(),
                   ],
                 ),
               ),
@@ -464,7 +516,7 @@ class _SectorViewState extends State<SectorView> {
                 flex: 2,
                 child: Column(
                   children: [
-                    ShipStatusSummary(player: widget.player),
+                    ShipStatusSummary(player: _player),
                     const SizedBox(height: 12),
                     if (_currentSector!.hasPort) _openPortButton(),
                     const SizedBox(height: 12),
@@ -533,7 +585,7 @@ class _SectorViewState extends State<SectorView> {
                             child: TacticalMap(
                               currentSector: _currentSector!,
                               allSectors: _allSectors,
-                              player: widget.player,
+                              player: _player,
                               npcs: widget.npcs,
                               // NEW: Listen for taps on the tactical map
                               onWarpTargetSelected: (targetId) {
@@ -561,31 +613,27 @@ class _SectorViewState extends State<SectorView> {
                             WarpConsole(
                               currentSector: _currentSector!,
                               allSectors: _allSectors,
-                              player: widget.player,
+                              player: _player,
                               onWarp: _warpTo,
                               // NEW: Pass the selected ID down to the WarpConsole
                               highlightedSectorId: _selectedWarpTargetId,
                             ),
                             const SizedBox(height: 12),
                             SectorInteractionPanel(
-                                currentSector: _currentSector!,
-                                npcs: _npcsInSector,
-                                player: widget.player,
-                                onPlayerUpdate: widget.onPlayerUpdate,
-                                onRefreshNpcs: widget.onRefreshNpcs,
-                                fedSpaceEnd: widget.fedSpaceEnd,
-                                onLandOnPlanet: widget.onOpenPlanet,
-                                settings: widget.settings,
-                                droneScreen: SectorScreenPanel(
-                                  sector: _currentSector!,
-                                  player: widget.player,
-                                  onDeploy: _deployDrones,
-                                  onRecall: _recallDrones,
-                                  onStanceChange: _setStance,
-                                  framed: false,
-                                )),
+                              currentSector: _currentSector!,
+                              npcs: _npcsInSector,
+                              player: _player,
+                              onPlayerUpdate: widget.onPlayerUpdate,
+                              onRefreshNpcs: widget.onRefreshNpcs,
+                              fedSpaceEnd: widget.fedSpaceEnd,
+                              onLandOnPlanet: widget.onOpenPlanet,
+                              onOpenSectorActions: _openSectorActions,
+                              settings: widget.settings,
+                            ),
                             const SizedBox(height: 12),
-                            ShipStatusSummary(player: widget.player),
+                            _sectorActionsButton(),
+                            const SizedBox(height: 12),
+                            ShipStatusSummary(player: _player),
                           ],
                         ),
                       ),
@@ -622,6 +670,81 @@ class _SectorViewState extends State<SectorView> {
         ],
       ),
     );
+  }
+
+  /// Opens the Sector Actions dialog.
+  ///
+  /// **One method, because the DEPLOY button on the Sector Contents drone-screen
+  /// row and the Sector Actions button in the layout are the same door.** Two
+  /// `showDialog` calls with two sets of callbacks would be two places to forget
+  /// the pop-before-navigate or the write -- and the row's whole reason to exist
+  /// is that a pilot can see the screen *without* knowing about the button.
+  void _openSectorActions() {
+    if (_currentSector == null) return;
+    showSectorActions(
+      context,
+      sector: _currentSector!,
+      readPlayer: () => _player,
+      npcs: _npcsInSector,
+      onDeploy: _deployDrones,
+      onRecall: _recallDrones,
+      onStanceChange: _setStance,
+      onDock: widget.onOpenPort,
+      onCollectToll: _collectToll,
+    );
+  }
+
+  /// The one control that opens [SectorActionsDialog], mounted in all three
+  /// layouts.
+  ///
+  /// **One method, three call sites, for the same reason the Dock button has one.**
+  /// A control's callbacks are the part that has to agree with itself, and three
+  /// inline copies of them is three places to forget the pop-before-navigate or
+  /// the write.
+  ///
+  /// The dialog is given the *handlers*, not the writes: it reports a requested
+  /// screen size and this screen applies and persists it, exactly as the panel did
+  /// when it was mounted inline. A widget that both draws the offer and commits it
+  /// would be a second implementation of the deploy rule.
+  Widget _sectorActionsButton({double? width}) {
+    return SectorActionsButton(
+      sector: _currentSector!,
+      readPlayer: () => _player,
+      npcs: _npcsInSector,
+      onDeploy: _deployDrones,
+      onRecall: _recallDrones,
+      onStanceChange: _setStance,
+      onDock: widget.onOpenPort,
+      onCollectToll: _collectToll,
+      width: width,
+      fedSpaceEnd: widget.fedSpaceEnd,
+    );
+  }
+
+  /// Collects this sector's uncollected toll revenue into the player's credits.
+  ///
+  /// **Same transaction shape as `_applyScreen`.** In-memory mutation plus
+  /// repaint before the awaited write, because `saveSectors` has silent exits
+  /// and a UI that waits on disk shows a button that appears not to work. And
+  /// the player is adopted before publishing for the same reason as a drone
+  /// move: two taps in one frame must chain, not race.
+  Future<void> _collectToll() async {
+    final sector = _currentSector;
+    if (sector == null) return;
+    if (sector.tollRevenue <= 0) return;
+    // Only the owning faction collects. The dialog disables the button for
+    // anyone else, but a handler that trusted the button would pay out to
+    // whoever called it — the check lives here, where the money moves.
+    if (sector.sectorDroneOwner != _player.faction) return;
+
+    final revenue = sector.tollRevenue;
+    sector.tollRevenue = 0;
+    _player = _player.copyWith(credits: _player.credits + revenue);
+    widget.onPlayerUpdate(_player);
+    if (mounted) setState(() {});
+    await _persistSector(sector);
+    ActionLogProvider.global.trade(
+        'Collected ${compact(revenue)} cr toll revenue in ${sector.name}');
   }
 
   Widget _openPortButton() {

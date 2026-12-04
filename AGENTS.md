@@ -313,7 +313,7 @@ lib/
       port_combat_service.dart    -- port combat resolution engine (shared siege core) with defense stats
 ```
 
-## File inventory (146 source files, 113 test files, 1229 tests passing
+## File inventory (158 source files, 135 test files, 1478 tests passing
 
 | Path | Role |
 |------|------|
@@ -326,7 +326,7 @@ lib/
 | `lib/data/models/player.dart` | Player + ship stats. **`warpTo(id)` is the only supported way to move** — it records `previousSectorId`, which is what Retreat means and which nothing else stores. Six call sites move the player and two bypass it deliberately (a universe regen *clears* the origin via `clearPreviousSector`, a tow sets it explicitly); `test/sector_retreat_wiring_test.dart` is a source scan that fails if any other site appears + equipment + modules + scrap + banking + faction standings + hack history/codex/bans + energy/maxEnergy + solarArrayDeployed + recentKills + nullable `avatar` with an `effectiveAvatar` getter (turns fully removed; legacy `turns` keys migrate in `fromJson`) |
 | `lib/data/models/avatar_selection.dart` | Versioned pilot-portrait selection: `AvatarSpecies`/`AvatarPresentation`/`AvatarSource`, stable `portraitId`, `forFaction` repair, total `fromJson`, plus the nullable `AvatarStyle`. Shape axes: tone/outfit/outfitTone/hair/horns/eyes/markings/expression. Decoupled colour slots (all nullable): hairColor/eyeColor/markingColor/trimColor/gear. `AvatarAffiliation` (native/pirate) is orthogonal to species and never persisted |
 | `lib/data/models/commodity.dart` | CommodityConfig + CommodityRegistry (8 goods: minerals/organics/industrial/food/ore/crystalline/munitions/contraband; split-point pricing) |
-| `lib/data/models/sector.dart` | Sector content container + structured port + **`List<Planet> planets`** (up to the universe's `planetsPerSector`, default 3) + npcShips counts. `hasPlanet` is derived; `primaryPlanet` is for UI summaries only — **never** use it to find a homeworld, use `homeworld` | Plus **`sectorDrones` / `sectorDroneOwner` / `droneStance`** — a deployed drone screen, with `hasDroneScreen` as the *derived* predicate the map and the encounter card must ask (drones with no owner would otherwise render as a threat that is not there). **One screen per sector** is a stated limitation, not an oversight. A pre-drone save reads as *no screen*, never as a phantom threat |
+| `lib/data/models/sector.dart` | Sector content container + structured port + **`List<Planet> planets`** (up to the universe's `planetsPerSector`, default 3) + npcShips counts. `hasPlanet` is derived; `primaryPlanet` is for UI summaries only — **never** use it to find a homeworld, use `homeworld` | Plus **`sectorDrones` / `sectorDroneOwner` / `droneStance`** — deployed drones, with `hasDroneScreen` as the *derived* predicate the map and the encounter card must ask (drones with no owner would otherwise render as a threat that is not there). **`DroneStance` is `toll` / `defensive` / `offensive` with NO `none`** — `none` used to mean "no screen" *and* "drones told to hold fire", so two facts shared a field; `hasDroneScreen` answers the first and the enum now only the second. **`droneTollCredits` is a derived getter: half a credit per drone (5 cr per 10), rounded once on the total**, zero unless the stance is `toll` and a screen exists — an absent toll is not a free one. **One screen per sector** is a stated limitation, not an oversight. A pre-drone save reads as *no screen*, never as a phantom threat |
 | `lib/data/models/planet_classes.dart` | Per-world-type production rules, lore and the fighter economy. **One triangle** drives everything: optimum = half max, output rises to a peak then falls to zero at max. Drones are *derived* (`sum of per-day output / colonistsPerDrone`), never a workforce track, so the fighter ceiling emerges from the production caps instead of being a separate constant. Seven classes sourced from the TW2002 tables (verified against their published fighter figures), four derived. Also owns `PlanetClock` (120 ticks/hour, 2,880/day — a game day is a real day, so the port market's 24h refill agrees by construction), the six `CitadelLevel` tiers per class, and **`PlanetClassTuning`**, the mutable overlay Settings will write to so players can tune values without being able to break the rules |
 | `lib/data/models/planet.dart` | Enhanced Planet model (10 types, colonies, levels, defense, images). **Levelling is timed**: `constructionTicksRemaining`/`constructionTarget` count down one step per game tick, so a build only progresses while the game runs; `levelColonistScale` derives the population cap from the tier so it can never contradict the gate beside it; `levelDefense`/`levelShield`/`levelArmour` are applied on build completion. **Colonist transit**: `dispatchColonists`/`advanceColonistTransit` with `colonistTransitDelayTicks` (2) — both persisted, both advanced by the tick |
 | `lib/data/models/port.dart` | Port + buy/sell prices + supply/demand + defense + ownership (id + name) + persisted pricing layers (drift/regional/anomaly) + standing multipliers + service-refusal rule. `regenTick(ticks)` is the **only** refill path — tick-driven, no wall clock |
@@ -351,7 +351,7 @@ lib/
 | `lib/screens/login_screen.dart` | Login form |
 | `lib/screens/register_screen.dart` | 3-step registration (credentials, faction+portrait, ship) |
 | `lib/screens/game_shell.dart` | Main game shell + 7-tab routing + tick service |
-| `lib/screens/sector_view.dart` | Sector display with 7 sub-widgets. **Exactly six sections** — Tactical Display, Warp Console, Sector Contents, Ship Inventory, Action Log, Chat/Mail/Quest (+ the HUD strip), and `test/sector_sections_test.dart` fails if a seventh appears or one goes missing, because the drone screen was first shipped as a standalone panel mounted *mobile-only* and a behavioural check cannot see a section that renders nothing on an empty galaxy + warp + land-on-planet. Subscribes to `UniverseStorage.revision` purely to **repaint** — it holds the shared graph, so there is no staleness to re-read. Its read coalescing flags were removed because the out-of-order race they guarded needed two *different* parses, which no longer exist |
+| `lib/screens/sector_view.dart` | Sector display with 7 sub-widgets. **Exactly six sections** — Tactical Display, Warp Console, Sector Contents, Ship Inventory, Action Log, Chat/Mail/Quest (+ the HUD strip), and `test/sector_sections_test.dart` fails if a seventh appears or one goes missing, because Deployed drones were first shipped as a standalone panel mounted *mobile-only* and a behavioural check cannot see a section that renders nothing on an empty galaxy + warp + land-on-planet. **Deployed drones have been mounted three ways** — standalone panel, Sector Contents slot, and now behind the **Sector Actions** button — and the "every layout" guard is written against the *mount* rather than deployed drones by name, because each move is a chance to wire it into one breakpoint. Subscribes to `UniverseStorage.revision` purely to **repaint** — it holds the shared graph, so there is no staleness to re-read. Its read coalescing flags were removed because the out-of-order race they guarded needed two *different* parses, which no longer exist. **Holds `_player`, not `widget.player`** — see the immutability note below |
 | `lib/screens/planet_screen.dart` | Planet hub (scan/claim/colony/level-up/transfer/trade). **2,591 lines**, down from 3,947 — the shared universe deleted ~400 lines of stale-reconciliation. Its 1-second poll now only does three things: retry an unlanded write, adopt the graph if regeneration replaced it, and repaint if the fingerprint moved. The **Market card, the Freight Report and the dense-row controls are extracted** — see `lib/widgets/planet/planet_market_panel.dart`, `planet_trade_report.dart`, `planet_mini_controls.dart`. What stays here is what owns the player's wallet (place, cancel, withdraw, bank), because the screen owns the credits and the write. The Colony card is **never gated** on population — a world with no colonists renders an empty state, not nothing |
 | `lib/screens/ship_status.dart` | Ship stats + rename + owned ports + pilot portrait in Player Info with a Change Appearance row. The card formerly called "Cargo Hold & Components" is now **Cargo & Equipment** and splits the two: cargo is the resource types sharing one hold, equipment is the ordnance and takes no hold space |
 | `lib/screens/avatar_editor_screen.dart` | Save/Cancel wrapper around a **pinned** preview + `AvatarDesigner`; the preview is outside the scroll view on purpose |
@@ -400,11 +400,13 @@ lib/
 | `lib/widgets/avatar/npc_portrait.dart` | Derives an NPC's portrait from its id. Stores nothing — no `NpcShip` field, no `npcs.json` change. Flutter-free. Pirates draw a species from all three (`_speciesFor`) plus `AvatarAffiliation.pirate` |
 | `lib/widgets/sector_view_widgets/action_log_provider.dart` | ChangeNotifier log singleton |
 | `lib/widgets/sector_view_widgets/action_log_panel.dart` | Color-coded log display |
-| `lib/widgets/sector_view_widgets/tactical_map.dart` | Sector tactical overview |
-| `lib/widgets/sector_view_widgets/warp_console.dart` | Adjacent warp navigation |
-| `lib/widgets/sector_view_widgets/sector_interaction_panel.dart` | NPC interaction hub + planet entries |
+| `lib/widgets/sector_view_widgets/tactical_map.dart` | Sector tactical overview. **Draws deployed drones as a ringed WHITE dot on the vertical axis** (white, not `factionColor(owner)` — a Vinari screen read as a Hardware Emporium), gated on `hasDroneScreen`, plus a `DEPLOYED DRONES (ringed)` legend row. **Vertical axis because both diagonals are taken** (port lower-right, planet lower-left) and `nodeRadius * 1.4` to clear `_dotOffsets`, whose vertical slots sit at 10px. `shouldRepaint` **must** consult `Sector.droneScreenDiffersFrom` — see the lesson; a source scan guards the call site |
+| `lib/widgets/sector_view_widgets/warp_console.dart` | Adjacent warp navigation. **The chip tooltip also reports a neighbour's deployed drones** — count, owner, stance and toll — which is the only place a pilot learns a sector is held *before* warping. **Built from the parts, gated on `!hasPort && !hasDroneScreen`**: reusing the port gate would say nothing on every portless neighbour, which is most of them. The chip stays a bare number (`warp_chip_emporium_test.dart` pins it), so the tooltip costs no layout |
+| `lib/widgets/sector_view_widgets/sector_interaction_panel.dart` | NPC interaction hub + planet entries **+ deployed drones as a `_SectorEntry`** (`_EntryType.droneScreen`, ordered first, ahead of the hazard). Gated on `hasDroneScreen`, never `sectorDrones > 0`. **Its `_interactionButtons` case is mandatory, not optional**: that function has **no `default`**, so an unhandled type falls through to SCAN + HAIL + ATTACK, all three wrapped in `if (entry.npcShip case final npc?)` and therefore no-ops here — three live controls that do nothing, on the row a pilot reads when deciding whether to fight. Renders **one** button, `DEPLOY` or `DEPLOY UNAVAILABLE` by handler presence |
 | `lib/widgets/sector_view_widgets/communications_panel.dart` | Tabbed comms panel |
-| `lib/widgets/sector_view_widgets/sector_screen_panel.dart` | The sector's drone screen, mounted as the **`droneScreen:` slot inside Sector Contents** — it is content of the sector, not a seventh section. `SectorView` owns the write; rendered `framed: false` so it does not nest a card inside Sector Contents' card. Count, ± stepper at a tenth of what's aboard, and a **stance segmented button hidden rather than inert when nothing is deployed** (a stance on an empty sector is a claim about a threat that is not there, and a control that accepts a tap the screen then refuses is the Attack-button defect). **Carries an on-face note that the screen is not in combat yet**, guarded as text, because deploying costs you drones aboard and currently buys nothing else |
+| `lib/widgets/sector_view_widgets/sector_screen_panel.dart` | Titled **"Deploy Drones"**, rendered inside the modal under its own **DEPLOYMENT OF DRONES** heading (the old "Drone Screen" title named the concept rather than the action, and the word "screen" is gone from every visible surface). **The count is a slider plus a text field, not a `+`/`-` pair**: one step either overshoots a small escort or makes a 75,000-drone unreachable. They are **two views of one draft**, and the readout follows the typed text *only while the field has focus* — clamping per keystroke fights the typist, but leaving the readout on the committed value puts "In sector: 0" beside a field reading 1500. **An empty field is not zero**: it snaps back, because zero is what **Recall all** is for and a stray backspace must not disarm a sector. The **stance segmented button is hidden rather than inert when nothing is deployed** (a stance on an empty sector is a claim about a threat that is not there, and a control that accepts a tap the screen then refuses is the Attack-button defect). **No longer carries the "not in combat yet" note** — removed on request, along with the sector roster and the per-world landing rows. What replaced it is the **toll price**, shown whenever a screen exists, *including a rival's*: the toll is a fact about the sector, not a setting the reader owns. The removed note's job is now done by combat actually existing, which it still does not. Rendered `framed: false` and mounted by **`SectorActionsDialog`**, not by `SectorInteractionPanel`: it was a slot inside Sector Contents, and it took more vertical space than it earned |
+| `lib/widgets/sector_view_widgets/sector_actions_dialog.dart` | The **sector action surface** — one modal for what you can *do* to the sector you are in: the deploy panel, and docking. **Scoped down on request**: the read-only roster and the per-world landing rows were cut, because the roster restated Sector Contents and the landing verb takes no argument (the planet screen does its own selection), so a row per world could not have named which world it meant. Plus **`sectorActionsSummary(sector, player)`**, the pure function the button's subtitle reads, and the first production consumer of `hasDroneScreen`. **Takes `readPlayer` as a getter, not a `Player`** — `showDialog` builds in the overlay, so `SectorView`'s `setState` does not rebuild it and a captured player goes stale the moment a drone moves (a live bug: the deploy persisted and the panel kept showing the old count). **The per-contact interactions stay in Sector Contents**; duplicating `SCAN`/`HAIL`/`TRADE`/`ATTACK` would be a second implementation of a control set that must agree with the first. **It carries `fedSpaceEnd` and states the safe-zone rule in prose**, dropping `onDeploy` (but not `onRecall` — withdrawing is not deploying) so a control the screen will refuse is never offered as though it worked |
+| `lib/widgets/sector_view_widgets/sector_actions_button.dart` | `showSectorActions` (a free function — opening a modal is not a widget) and `SectorActionsButton`, the control mounted in **all three** layouts. **Carries the sector's state on its face** (`sectorActionsSummary`) and turns into a **warning** — shield icon, error colour — when the screen belongs to someone else, derived from `hasDroneScreen` so an ownerless count never paints a threat. **Docking pops the dialog first**, because pushing a route on top of an open modal stacks a screen on a dialog. A **control, not a section**: `sector_sections_test.dart` lists it as a sub-widget |
 | `lib/widgets/sector_view_widgets/ship_status_summary.dart` | Compact ship stats card |
 | `lib/widgets/galaxy_map/galaxy_map_painter.dart` | Extracted CustomPainter for galaxy map rendering |
 | `lib/widgets/galaxy_map/minimap_painter.dart` | Minimap overview CustomPainter |
@@ -426,7 +428,12 @@ lib/
 | `lib/services/planet_trade_service.dart` | Pure `plan()` + `createOrder()` + `advanceAll(universe, {required rng})`. Owns cause weights (contextual: pirates, port class, anomaly), the four outcome classes, the reservation slice release, and order closing |
 | `lib/services/planet_production_service.dart` | Per-tick colony pass — production into storage, organic upkeep, starvation, workforce rebalance, **construction advance**, and **colonist-shipment arrivals**. Arithmetic lives on `Planet.produce` so the tick and the screen cannot disagree. Construction *and* transit advance **before** the population check on purpose: a starving colony has already paid for its upgrade, and a world with no colonists yet is exactly the world a first shipment is going to |
 | `lib/services/colonist_supply.dart` | **Colonists come from the player's own faction homeworld**, not a shared pool — a Duran pilot draws Duran colonists. Source resolution reuses `RepopulationService.homeworldSectors` (primary > reserve capital, control-gated) so colonist supply and ship production can never disagree about who has a capital. `price = 15 x hops^1.5`; energy per shipment via the real engine-aware `EnergyService.warpCost`, so batching pays and engine upgrades help supply. No capital at all is an exile: Terra fallback at `orphanSourcePenalty` — expensive, never stuck |
+| `lib/services/npc_ai/planet_colony_ai.dart` | **Which worlds an NPC faction tends.** `isTendedColony`, `workforceFor` (every possible track to the class optimum, proportionally scaled when the colony is short of people), `maxColoniesPerFaction`, `seedPopulationFor`, and `isUnstaffedColony` — which requires `population <= 0` and deliberately nothing weaker. The **colony cap is the economy guard**: a fully-staffed level-1 Ocean world is worth ~6.2M cr/day, so an uncapped faction does not become powerful, it breaks the economy |
+| `lib/services/npc_ai/planet_invasion_ai.dart` | **Which worlds a faction should take.** `droneRatePerDay` is the valuation (the drone output the model already computes, read through the non-consuming per-day form), `isWorthTaking` applies the colony cap and refuses empty rocks, `canBeat` is a **dry run of the real `InvasionService.plan`** rather than an odds estimate so the check and the execution cannot disagree, and `findTarget`/`hasTarget` scan value-first with adjacency as the cheap gate. Pure — no clock, storage or RNG |
+| `lib/services/npc_colony_service.dart` | **The tick's NPC colony pass**: one sweep that staffs, sells and banks. Sells through the **same** `PlanetTradeService.createOrder` as the player at the same live prices; the differences are about *who* sells (no freight cover, a reserve of 60 ticks of the world's own output, one order per faction per pass). **Deterministic** — no RNG anywhere. Writes only to `Planet`s, never a player. Driven from `GameTickService` as `tick_npc_colonies`, with `excludedFaction` scoping out the player's own colonies |
 | `lib/services/drone_combat_service.dart` | **Drone attrition.** Waves, odds, permanent symmetric loss. Pure — no RNG, clock or storage, so the whole system is two odds multipliers and two wave sizes. A side's waves running out is how it loses; `maxWaves` is the caller's withdrawal (the standoff the wave rule exists to create). **Sub-unit casualties are carried**, because flooring 6.25 to 6 every wave hands one side a permanent quarter-drone per engagement. `defensiveOdds` is the single place a defender's rating above neutral lives — staying home is rated *stronger* than attacking, so a defence-only garrison genuinely fights better rather than being handed a compensation bonus |
+| `lib/services/sector_screen_deployment.dart` | **Which sectors an NPC faction puts drones in.** `desirableScreens` (the own-and-matters set: capital, owned ports, claimed worlds), `plan` (which pilots man them and with how many), `planAtSectors` + `deploy` (the write). Three densities keep it strategic rather than a tax on every sector: within `screenReachHops = 2` of your capital, at most `maxScreensPerFaction = 4` posts, one post per sector, and **nothing inside the safe zone**. Spare fighters are pooled at `deployableShare = 0.5` and split evenly, so the limit is fighter count rather than headcount. Stance is a property of the asset: homeworld and claimed worlds fight, owned ports toll, a lost capital loses only its own post and keeps the border |
+| `lib/services/sector_screen_encounter.dart` | What deployed drones do to a pilot who tries to enter. Pure `resolve` + `wouldWinFight` per stance — toll pays or turns back, defensive fights on the eyeball or aggression, offensive opens fire. Committed by the mover in `npc_movement.dart`'s `_commitHop`, so a retreat never enters |
 | `lib/services/invasion_service.dart` | `plan()` for taking a defended world. **World shoots first** (the Quasar Cannon's identity — damage that is not spent, so it gates an invader who outnumbers the garrison anyway), then the garrison at `defensiveOdds`, then capture-or-repelled. Pure; `PlanetScreen._invadePlanet` commits it. `defaultGarrisonWave` is a **flagged placeholder** — the source tables give per-attack per *ship class* and never for a planetary garrison |
 | `lib/services/world_defense_service.dart` | `WorldDefenseStats` — reads a levelled citadel as a defender (`defenseLevel`, `shields`, `hull`, `firepower`, `specialAbility`). Ready for invasion; **has no caller yet** |
 | `lib/services/energy_service.dart` | B1 energy economy rules (warp/scan costs by distance + engine efficiency, refuel pricing/clamping) |
@@ -630,10 +637,10 @@ Bundled assets (declared in `pubspec.yaml`):
 ## Known issues / technical debt
 
 - `core/theme.dart` (TWTheme) is unused — theme built inline in main.dart from ThemeService
-- `flutter analyze` is clean (0 issues); verify with `flutter analyze` + `flutter test` (1229 tests) before committing
+- `flutter analyze` is clean (0 issues); verify with `flutter analyze` + `flutter test` (1478 tests) before committing
 - Repeated UI patterns (cards, stat bars, pills) duplicated across screens → **A2 shared widget library**: `lib/widgets/shared/` ships `PanelCard`, `StatBar` (inline + stacked layouts), `HudPill` (radius/padding/font/icon overrides), `DataTableShell` (all density-aware via `UiScale.spacing()`). Adopted in `ship_status.dart` (5 panels), `port_trade_view.dart` (pills + trade table), `ship_status_summary.dart` (4 bars), `planet_screen.dart` (resource/defense bars), `faction_rankings_screen.dart` (stat pills). Screens whose cards use distinct visual families (radius-12 banded headers, padding-20 accent cards, ExpansionTile settings cards, hero/terminal styles) were audited and intentionally left as-is rather than forced.
 - No lint/format CI pipeline
-- Test coverage: 1229 tests across 113 files (unit + widget); generator/AI/economy/planet-model paths covered, UI screens thinly covered
+- Test coverage: 1478 tests across 135 files (unit + widget); generator/AI/economy/planet-model paths covered, UI screens thinly covered
 - **Avatar art is procedural, by decision — not a placeholder for art yet to be commissioned.** `avatar_portrait_painter.dart` orchestrates; the species live behind the `SpeciesArt` seam in `avatar_duran_art.dart` / `avatar_vinari_art.dart` / `avatar_terran_art.dart`. `player-avatar.md` §2 records why, and what was given up. Two things to hold onto: the species seam is where new anatomy goes, and `player-avatar.md` §6.4 explains why every visual change must be verified by **rendering PNG contact sheets and looking at them** — reading the code missed bugs that were obvious on screen. The painter's quality ceiling is a live risk; if it can't be raised, the migration is an art pack, and the seam means `AvatarCanvas` is the only file that changes. Custom uploads are deferred; `AvatarSource.custom` exists in the schema and falls back to the selected preset.
 - **Do not derive avatar skin from `factionColor()`.** An early build did, and it produced green Traders and red Duran. `AvatarPalette` owns skin/garment/eye/hair per species; `FactionPalette` owns the ring and backdrop only. `test/avatar_catalog_test.dart` asserts the two never collide and that the lore colour bands hold (Terrans warm, Duran never red, Vinari always bluish).
 - Avatar customisation is **per-axis, not reroll-only** — the appearance editor has six tabs of named options, per-axis reset, and per-axis locks. The per-axis swatch rows were originally removed because the design doc warned against a field grid before a real art set existed; that reasoning expired when procedural became the permanent art direction rather than a placeholder. Locks are the mitigation for the combinatorics risk: 14 axes produce far more combinations than anyone has visually reviewed, and a lock lets a player re-roll everything *except* the axes they have settled. **The customisation layer is complete** — see `player-avatar.md` §6.
@@ -641,7 +648,12 @@ Bundled assets (declared in `pubspec.yaml`):
 - `PlayerStorage.savePlayers` swallows write errors (only `debugPrint`); `updatePlayer` returns a `bool` that some callers still ignore. The avatar Save path in `ship_status.dart` *does* check it, but the upload transaction in `player-avatar.md` §7.3 needs this made dependable first.
 - No audio asset files shipped in the past — this is no longer the case; 5 tracks are now bundled
 - Sector `planetType` string removed from `Sector` (structured `Planet` object used instead) — old saves are handled by `fromJson` defaults
-- `PlanetScreen` "Attack" action currently only writes to the action log (combat pending)
+- **NPC and player aggression toward planets does not exist** — the trigger every
+  citadel defence ability reacts to. `InvasionService` and the Attack button let
+  the *player* invade; nothing invades a world, so `Planet.defenseLevel`/`shield`/
+  `armour` and `sector.droneStance` are still written and displayed rather than
+  consumed by a combat calculation. This is the single largest remaining gap in the
+  citadel spine, and it is a *behaviour* gap, not a number
 - Beacon fields exist on `Sector` (`hasBeacon`/`beaconOwner`/`beaconText`) but have no UI yet
 
 ## Economy notes
@@ -781,6 +793,176 @@ Splitting the market card out of `planet_screen.dart` left `planet_sweep_test`'s
   - The storage-level guards are in `test/shared_universe_test.dart`, which drives the **real** `UniverseStorage` against a temp directory via a `testDirectory` seam — precisely because a double vouches only for itself. Five guards, all fault-injected.
   - **Every one of the 22 copies had forgotten to bump `UniverseStorage.revision`**, because each replaced `saveSectors`/`saveUniverse` outright and so bypassed the real `_markWritten()`. That is the signal `SectorView` subscribes to for cross-screen freshness, so a fake omitting it makes the feature untestable — and exactly one test failed on it the moment the copies were consolidated. A fake that skips a side effect its subject performs is testing a different program.
   - **One file was deliberately left un-migrated, with the cost measured rather than guessed.** `planet_colony_ui_test.dart` mutates a `Planet` directly and relies on the shared-list fake to see it; swapping in the faithful one breaks **13 of its 36 tests**. Those tests need their fixture pattern changed (mutate, save, read back), which is a task of its own — doing it inside a consolidation would have quietly weakened a third of a file's coverage on the way to a commit. `storage_safety_test.dart`'s `_CountingStorage` also stays: it calls `super` on purpose, to exercise the real generator.
+- **The shared graph fixed staleness for `Sector` and left `Player` completely exposed — and a modal is a third case.** Moving Deployed Drones behind a **Sector Actions** button found three defects at once, and the interesting one is the class rather than the instance:
+  - **`_applyScreen` read `widget.player`, which is an immutable snapshot, so a recall *created drones*.** The write is `player.copyWith(drones: player.drones - moved)`, published upward; the parent rebuilds asynchronously, and a second tap arriving first read the **same** stale base and subtracted drones that had already come back. The player went 5,000 → 5,500 after deploying 500 and recalling them. Repeated taps made it unbounded — **an infinite-drones exploit**, live, reachable by tapping `+` then `−`. The fix is `_player` cached in `State`, adopted in `didUpdateWidget` and **set before publishing**, so transactions chain instead of racing. **The sector needed no such cache** and that asymmetry is the whole lesson: `Sector` is a mutable object in the shared graph so every writer sees the last value, while `Player` is immutable so the screen's own copy is the only current one. **"Storage shares one graph, so a stale write-back is unrepresentable" is true of every mutable field and false of every immutable one**, and the docs said it without the qualifier.
+  - **`showDialog` builds in the Navigator's overlay, so the screen's `setState` does not rebuild it.** The dialog captured a `Player`, the deploy persisted correctly, and the modal went on showing the old count with the stance control still hidden — *a control that takes an action and shows no sign it did*, which is the Attack-button defect. The fix is `readPlayer: Player Function()` rather than `player: Player`, plus a `setState` after each emitted request. **A modal is not part of the widget subtree that triggered it**, and the shared-graph argument that removed every re-read does nothing for it: the data was never stale, the *rebuild* never came.
+  - **A control that used to be on the screen is a control that has to be marked somewhere else.** The panel rendered unconditionally, so a rival's garrison was visible on arrival; behind a button it was invisible. `sectorActionsSummary` is the offset, and it is guarded on the **phantom** case (`hasDroneScreen`, not `sectorDrones > 0`) because a summary reporting ownerless drones as a screen would invent the exact threat the predicate exists to reject.
+- **A relocation is when a control silently stops being reachable, and when a pre-existing layout bug finally gets room to fire.** Three checks that only make sense *because* things moved: that the deploy controls are present in the modal at all; that the honesty note survived **with a screen deployed** while it still existed (my first version opened the modal only on an empty sector, so injecting `held == 0` into the note fired the panel's own guard and left every new test green — the panel guard and the modal guard were reading different states; **the note has since been removed on request, so that guard and its twin went with it**); and the `droneScreen` slot being **gone rather than unused**, since an unused slot advertises a mounting point with no reason to exist.
+- **Rendering found a `Row` overflow that had been latent the whole time.** The foreign-screen banner in `sector_screen_panel.dart` put an icon and an unwrapped `Text` in a `Row`, so a long faction name plus a large count overflowed by 43px at 430px. It was never visible because the panel rendered inside a full-width card; the modal is narrower. **The panel's own twelve tests could not have caught it** — they drive it in a `SingleChildScrollView`, which has no width constraint to violate. This is `player-avatar.md` §6.4 reaching a non-avatar surface for the third time.
+- **A source scan is answered by prose, so do not use one to test behaviour.** `sector_sections_test.dart`'s new "the slot is gone" guard asserts `contains('droneScreen')` is false — and **failed against the explanatory comment I had just written in that file**, which described the removed slot by name. Same failure as the `UNSTABLE` scan in the gravity work: the comment naming the thing you removed is the thing the guard finds.
+- **Ownership gates the controls, never the information — and getting that backwards hides exactly the figure that matters.** The deploy panel computed `_held` as `_foreign ? 0 : sectorDrones`, on the reasoning that a rival's drones are not yours to count. That one line removed the count, the slider ceiling, **and the toll price** at once, so a rival's toll screen showed no price — to the one reader who most needs it, since you cannot reconfigure someone else's toll but you can decide whether to pay it. Found by *printing the widget tree* during a render check, which is the third time this class of bug has needed looking rather than reading. The same inversion appeared twice more in the same file: the toll note was gated on `onStanceChange != null` because it sits under the stance buttons, and the stance control was gated on `!= null` because a control with no handler should hide. **All three are one mistake: information hidden because you cannot change it.** A foreign screen is the case that exposed it, because it is the only state where the two genuinely differ.
+- **A field that is edited needs three distinct notions of its value, and the difference between them is a bug each time it is missed.** The count has a *committed* value, a *drag draft*, and *typed text*, and they are not the same: committing on every keystroke rewrites a lone `1` on the way to `1500` under the typist's caret, while not tracking the typed text at all leaves `In sector: 0` sitting beside a field reading `1500` — the two-copies drift the slider-plus-field design was supposed to remove. The resolution is a focus flag: the readout follows typed text *only while the field has focus*. **Empty is a fourth case and is not zero** — a blank field snaps back to the committed value, because zero is what **Recall all** is for, and a stray backspace must not disarm a sector. That last one had a guard that *could not fail*: the empty-field test started from an **empty sector**, where "recall to zero" and "do nothing" are the same event. Injecting the defect changed nothing. **A fixture must be able to produce the situation before the assertion about it means anything** — this is now the third recorded instance of that lesson in this repo.
+- **A removed enum value is a save-format change, and it is the one kind of change nothing complains about.** `DroneStance.none` became `DroneStance.toll`: no call site failed to compile, and the `firstWhere` fell through to its `orElse` exactly as designed. Every pre-existing screen silently became a toll screen — which happens to be a **correct translation**, because `none`'s second meaning ("drones told to hold fire") *is* a toll under a name nobody could say out loud, and `none`'s first meaning is now `hasDroneScreen`'s job. That is a coincidence worth pinning rather than trusting: `test/drone_toll_test.dart` asserts the `none` → `toll` migration *and* that an unrecognised stance degrades to toll **rather than offensive**, since the direction is the part that could hurt somebody. **An unknown engagement rule must never silently become an aggressive one.**
+- **"Five credits per ten drones" is half a credit each, and a toll is only meaningful as a rate.** A flat per-drone rate means the figure on the dialog is the figure the payer is quoted, with no bracket to look up — so `sectorActionsSummary` prints `2.5K cr toll` rather than the word `toll`, because "pay or fight" is a comparison and a stance word does not let anyone make it. Two guards carry the rate: the worked examples are **transcribed from the rule** rather than re-derived from the constant (a guard written as `expect(toll, drones ~/ 2)` re-implements the code and passes if both are retuned together), and an odd drone count is asserted to round **up by at most one credit** — credits are integers, half a credit is not, and the exactness claim belongs to the *rate* being a power of two, not to the total.
+- **NPC screens were deployed by hand in tests until this session, which is the
+  same `_applyScreen`-with-no-caller shape this project keeps finding.** A
+  faction that is told *which* sectors are worth holding (homeworlds and claimed
+  planets from `hasDroneScreen`-controlled ownership, owned ports from the port's
+  owning faction) and *who can man them* (any pilot that is not also needed for
+  a picket) now deploys in the tick: `SectorScreenDeployment.plan` produces the
+  posts, `SectorScreenDeployment.deploy` mutates the objects. The density rule is
+  the constraint that makes it strategic rather than a tax on every sector:
+  screens live on sectors that belong to you, within two hops of your capital,
+  capped at four per faction. And the screen obeys the same owner-per-post rule
+  as everything else: one owner, many factions may argue over a post, but one
+  faction's screen does not overlap another's in the same sector. Save both stance
+  and owner — losing one is losing the whole border. The **NPC pilot's choice of
+  what to toll or defend** is personality-driven: greediest archetypes screen
+  their port, every other faction screens its capital, no one screens neutral
+  road. This is a rule for the tick, not a feature shaped like a settings panel,
+  and test/kernel tests fault it with missing oracle deployments.
+- **The shared graph made `shouldRepaint` blind, and it was the marker that revealed it.** `_TacticalMapPainter.shouldRepaint` compared `oldDelegate.currentSector.id != currentSector.id`. `_applyScreen` mutates `sectorDrones` **in place** on the shared graph, so both delegates hold **the same object** — every such comparison is comparing an int to itself and is *structurally incapable* of noticing a deploy. With FX on, the starfield repaints every frame and hides it. With **FX off**, a pilot deployed a screen and saw no marker until they warped away and back. **The shared graph removed the stale write-back and, in doing so, removed the only thing that used to make repaints happen by accident** — a fix that deletes a failure mode can create a different one in the same file. The rule went onto the model as `Sector.droneScreenDiffersFrom` because `_TacticalMapPainter` is private and no test can construct it, and a source scan of a multi-line boolean is the formatting trap that has already bitten this repo twice; the call site is then guarded by a scan asserting **one identifier**, and deleting it was verified to fail.
+- **"Seen by everyone" is three surfaces, and one of them is the only one that matters.** Deployed drones are now a `SectorContents` entry, a ringed marker on the tactical map, and a line in the neighbouring sector's **warp chip tooltip**. The tooltip is the one that earns its keep: it is the only place a pilot can learn a sector is held *before* committing to a warp, and it costs no layout because the chip is pinned to being a bare number. Building it surfaced the trap it nearly walked into — **the first version reused the existing `!hasPort` tooltip gate**, which would have reported nothing on every portless neighbour, i.e. most sectors, and exactly the ones where a screen is the only thing there is to know.
+- **Adding an entry type without adding its actions is the Attack-button defect with three buttons.** `SectorInteractionPanel._interactionButtons` has **no `default` branch**, so a new `_EntryType` falls through to SCAN + HAIL + ATTACK — and all three handlers are wrapped in `if (entry.npcShip case final npc?)`, so every one is a no-op for a non-ship entry. Adding `droneScreen` without a case would have shipped three live-looking controls that do nothing, on the row a pilot reads when deciding whether to fight. The guard taps SELECT, asserts the button, taps it, and asserts the callback fired. **And the fix for it was itself wrong first**: the unavailable path rendered `DEPLOY` *and* `DEPLOY UNAVAILABLE` side by side, so the "honest" case shipped a dead control next to the honest one. One button, labelled by availability.
+- **A source scan that names a bare word will eventually guard the wrong thing.** The "the slot is gone" scan asserted `panel.contains('droneScreen')` is false, and fired the moment `droneScreen` became a legitimate `_EntryType` — reporting a rename as a regression. It now asserts four *specific* remnants (`final Widget? droneScreen`, `this.droneScreen,`, `widget.droneScreen!`, `SectorScreenPanel`) and says in its reason that the `_EntryType` is expected. **A scan has to name the thing that must not reappear, or it becomes a guard on a word.**
+- **The safe zone is a border on every write, not a filter in one planner.**
+  Sectors 1-`fedSpaceEnd` are safe: **no deployed drones, by anyone.** Three
+  sites enforce it — `SectorView._applyScreen` refuses and says so,
+  `SectorActionsDialog` shows the rule and drops `onDeploy`, and
+  `SectorScreenDeployment` skips the sector in `desirableScreens`/`planAtSectors`.
+  The NPC side reads `NpcAiService.safeZoneEnd` because that is the value the
+  shell syncs; the player side is passed `widget.fedSpaceEnd` **down the call
+  chain** rather than read from a static, because a modal reading a service
+  singleton is a modal that can disagree with the handler underneath it. Two
+  design notes worth keeping: **the capital is not a special case** — a faction's
+  homeworld post is skipped on exactly the same line as a toll booth, and
+  `_assignOneHomeworld` already places capitals *outside* FedSpace, so the rule
+  costs the design nothing; and **recall is not gated**, only deployment is,
+  because taking your own drones home is the opposite of a contract to murder.
+- **A fixture parked *inside* the rule under test cannot show the rule
+  working.** Both new safe-zone guards failed on the first run because every
+  sector in the fixtures was numbered 1-5 and the border ends at 10, so the
+  planner returned nothing — for the rule *and* for a dozen unrelated reasons at
+  once, which is the "a fixture that satisfies the condition it is testing
+  proves nothing" lesson with the polarity flipped: here the fixture could not
+  *fail* the condition. The deployment suite now offsets its ids through a
+  single `at()` helper, which is also why the "nothing inside the safe zone"
+  guard needed a `realId:` escape hatch. The second half of the same guard —
+  "the safe zone is a boundary, not a wall" — initially **could not fail** for
+  the mirror-image reason: its inside-the-border sector had no warp route, so it
+  was unreachable and never a post regardless of the filter. **Reachability is
+  part of a fixture, and so is the id the rule actually compares.**
+- **Renaming a feature renames the words a finder was matching on.** "Drone
+  Screen" became "Deployed Drones" on every visible surface, and the map legend
+  ("DEPLOYED DRONES (ringed)") instantly made `textContaining('DEPLOYED DRONES')`
+  ambiguous — the end-to-end guard's `findsOneWidget` began matching two
+  widgets. It now pins the row's exact label. Same family as "a name-based
+  finder compared the header against the wrong table": **a substring is a claim
+  that no other surface uses those words**, and a rename invalidates it.
+- **A mirrored constant is a second implementation, and this one was already
+  wrong.** The safe-zone boundary exists three times: `NpcAiService.safeZoneEnd`
+  (the AI), `widget.fedSpaceEnd` (the player, threaded down to the modal), and
+  `GameSettings.defaults().fedSpaceEnd` (the model). The service's static was a
+  literal `10` while the setting defaults to `9`, so **anything reading the
+  static before `GameShell` synced it policed one sector more than the player's
+  own deploy guard** — two halves of one border disagreeing by exactly the case
+  nobody was looking at. The static now *derives* from the setting, and
+  `drone_toll_test.dart`'s "one border, two readers" asserts the agreement, so
+  re-injecting a literal fires. The player side stays a **parameter** rather than
+  a static read: a widget that reads a service singleton can disagree with the
+  handler underneath it, which is the modal's own lesson.
+- **A comment explaining why a layout fix works is a claim, and this one was
+  wrong.** `_foreignBanner`'s `Expanded` was documented as the fix for a 43px
+  `Row` overflow at 430px, found by rendering (so the *bug* was real). Re-injecting
+  the fault — deleting the `Expanded` — leaves **every test green**, including a
+  dedicated 430px render guard. The mechanism is the reason: `RenderFlex` only
+  hands non-flex children **unbounded** width when the `Row` has a flex child at
+  all, so with no `Expanded` the `Text` is handed the bounded width and simply
+  wraps. The original overflow had a *different* cause that the same edit also
+  removed. The `Expanded` stays (a bounded child in a `Row` is the shape you
+  want) and both the panel and its guard now say **what they do and do not
+  cover**. Same shape as "a comment can describe the right ordering while the
+  code does the opposite" — the fix worked, the explanation of it did not, and
+  only injection told the two apart.
+- **A displayed number that nothing writes to is not a number, and a battery that
+  fires once is not a battery.** `InvasionService.plan` applied the world's
+  firepower a *single* time before the garrison fight, so a world's whole
+  defensive half was one volley regardless of how long the invasion ran.
+  **Measured: a level-7 Zenith (34,000 shields, 120,000 armour) was breached by
+  6,000 drones — the same cost as a defenseless level-1 rock**, and `levelShield`
+  rose 34,000-fold across the tiers changing nothing. Found by a guard written for
+  an unrelated purpose (an NPC conquest refusing to recommend a suicide run
+  against a walled world) that failed against shipped behaviour. It now fires
+  **once per garrison wave**, derived from the waves the engine already produced
+  so firepower and garrison attrition stay in step by construction.
+- **The residual half of that defect is still open, and it is a design decision
+  rather than a bug.** Nothing in an invasion spends a world's shield pool or
+  armour — the numbers are read and never written — so `canBeat` **cannot tell a
+  defended world from an undefended one**. That blocks NPC capture shipping, and
+  the fix needs a drone→structure damage rate with **no source figure** (the
+  tables price a world's *output* in ore, not a drone's effect on a citadel).
+  Three options and a recommendation are in `citadel-info.md` §XI.5.
+  **`garrisonFought` had to be re-derived from *which volley* killed the
+  attacker**, so a world whose guns outrange the invader still "commits nothing"
+  — the first version set it from a flag that was true before the kill check.
+- **A rule whose guard is optional is not a guard.** The NPC colony pass seeded
+  "empty" worlds, and its first definition of empty also accepted *"has people,
+  but nobody on a track"* — which is exactly what a world looks like **mid-colonist
+  recruitment**. `colonist_transit_tick_test.dart` recruited 1,000 colonists, ran
+  a real tick, and found **630,010** on disk. The tick's principal scoping
+  (`excludedFaction`) is **opt-in**, so a caller that omitted it — and
+  `colonist_transit_tick_test` constructs `GameTickService()` directly — got
+  destructive behaviour with no error. Two independent guards now: the predicate
+  requires `population <= 0` (an AI must not act on an ambiguous case), *and* the
+  tick scopes by the player's faction the way `PlanetProductionService.process`
+  already does for reputation. **The tick cannot pass a player, so it passes the
+  player's faction and everything keyed to a principal is scoped by it.**
+- **Two of my own guards could not fail, and both were about the *shape* of the
+  claim rather than its direction.** (1) A guard asserted an NPC colony "keeps
+  the organics it was shipped" — but seeded more minerals than organics, so the
+  pass sold *minerals*, never consulted the organics reserve, and passed with that
+  reserve deleted. **The fixture satisfied the assertion without reaching the
+  code under test.** (2) A guard asserted `indemnityOwed` stayed empty for NPC
+  orders — but indemnity only accrues on a *failed* run and the fixture's run
+  succeeded, so the map was empty with or without cover. Fixed by pinning the
+  **premium**, which is charged whether or not any run fails, and by having the
+  service *report* it rather than silently drop it.
+- **A throttle that skips its own bookkeeping is a per-tick cost wearing a
+  throttle's name.** `NpcColonyService` stamped `colonySellTimer` *after* the
+  sale, so a colony skipped because its faction's per-pass quota was spent stayed
+  due and was re-examined **every tick** — reintroducing exactly the cost the
+  throttle exists to prevent, on the colonies it excludes. Found by a guard that
+  asserts the stamp rather than the order count, because the order count could
+  not be satisfied by any correct implementation: a colony sells down to its
+  reserve and then has nothing left to sell.
+- **NPC drone-screen encounters run in movement, not in a new system.** Every
+  warp — goal-driven and wander — commits through `_commitHop`, which resolves
+  the destination screen *before* the sector changes: a retreat is not entering,
+  so "back to where they came from" costs one warp's energy and one log line
+  rather than two moves. Toll (pay or turn back), defensive (fight when the
+  eyeball says win or aggression says fight anyway, else turn back), offensive
+  (no choice — the screen opens fire). Same faction passes free. No drones means
+  no fight on a fighting stance. Allies, affordability, and the fight itself are
+  pure (`SectorScreenEncounter.resolve`), committed by the mover.
+- **A retreat that is not remembered is a loop.** The goal still points past the
+  screen, so next tick paths straight back into it. `NpcMemory.blockedScreens`
+  (sector → epoch ms, 5-minute cooldown, capped at 50) records every turn-back,
+  and the movement bend reuses the fear-avoidance path — `findPathAvoiding`
+  never avoids endpoints, so a goal *inside* a screened sector still terminates
+  there. Retreating also burns the warp's energy, so probing is not free recon
+  even without the memory.
+- **Toll money accrues on the sector, not on the owner.** The tick never saves
+  players — its `players` list is a start-of-pass snapshot — so crediting the
+  owner directly would be discarded. `Sector.tollRevenue` grows on payment and
+  shrinks only via the Sector Actions Collect button (owning faction only). A
+  wiped or recalled screen keeps its owner for exactly this reason; clearing it
+  orphaned earned money with nobody allowed to collect it.
+- **The map marker is white, not faction-coloured.** It was `factionColor(owner)`
+  on the map, the contents row, and the foreign banner — and a Vinari screen read
+  as a Hardware Emporium at a glance (deep purple vs deepPurpleAccent). Whose the
+  screen is lives in words where there is room (row label, button subtitle); the
+  map only says *that* one is here, and the legend swatch finally matches the
+  marker it describes.
 - **A stale "known issue" is worse than no known-issue list.** `AGENTS.md` asserted the Atomic Detonator was "OPEN, the biggest hole in the gravity system… no caller anywhere in `lib/`" long after a caller existed, and that `gravity_wiring_test.dart` did not guard `detonate` when `planet_detonation_ui_test.dart` does. A reader trusts a known-issues list, so a stale entry sends them hunting for a fixed bug *and* makes every other entry less believable. **When a finding here is closed, delete or rewrite it in the same change that closes it.** Found in a pre-commit sweep, which is the cheapest place to find it.
 - **A help screen is the artifact, so "it still renders" is not "it is still true".** The Planet Guide had drifted from the model in **eight** places, none of which broke anything — which is exactly why nothing caught them. Verified each against the code rather than trusting the prose:
   - **Scanning**: described *two* verbs and priced the second at "4 energy". There is one verb at `EnergyService.scanCost` (1), shared by the sector view and the Planet screen.

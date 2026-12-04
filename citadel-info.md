@@ -17,6 +17,13 @@ split deliberately:
   right and wrong, and the consolidated direction. **Start there to decide**; read
   the earlier parts for how it got there. Part VIII records the status of each Part
   V question, including the ones now answered.
+- **Part IX is a 2026-10-06 audit against the code.** It is the reason several
+  parts above carry corrections inline, and it records two defects that were live
+  in the *shipped Planet Guide* rather than only in this document.
+- **Part X is the open design for NPC invasion and colonisation** — the trigger
+  both Combat Computer dials react to, and the item both this document and
+  `planets.md` list first. Mechanics are separated from policy, because the first
+  is largely built and the second does not exist.
 
 The reason for the hard split: a document that mixes shipped rules with proposals
 gets its opinions read as requirements, and that is the specific failure this
@@ -37,9 +44,20 @@ project keeps paying for (see §13).
 
 # Part I — As built
 
-## 1. The six tiers
+> **AUDITED 2026-10-06 against the code, and this part was wrong in four
+> places.** It claimed six tiers; there are **seven**. It also listed two gaps
+> that have since been closed and one system that has since been built. All of
+> it is corrected below, and the corrections are the reason *Part I needs an
+> audit date* — a section labelled "verified ground truth" that is out of date is
+> worse than no section, because it is the one a reader is told to trust. See
+> **Part IX** for the full audit, including two lies that were live in the
+> shipped Planet Guide rather than only in here.
 
-Display names only — `Planet.levelTitles`, 0-indexed.
+## 1. The seven tiers
+
+Display names only — `Planet.levelTitles`, 0-indexed. **`maxLevel` is derived from
+this list's length**, not written as a literal, which is why adding *Zenith* did
+not require touching the bound check.
 
 | Level | Title |
 |---|---|
@@ -49,8 +67,14 @@ Display names only — `Planet.levelTitles`, 0-indexed.
 | 4 | Fortified Colony |
 | 5 | Planetary Base |
 | 6 | Citadel |
+| 7 | **Zenith** |
 
 A world is generated at **level 1** and never starts higher.
+
+*Zenith* was the last decision taken (see *Decisions taken since — superseding
+Part VII*). It is not "Citadel Prime": a tier name that is a prefix of another is
+unreadable in the guide's table and unmatchable by any finder keyed on the title,
+and a guard refused the name before anything shipped.
 
 ---
 
@@ -69,16 +93,24 @@ interrupted.
 | 3→4 | 4,000 | 4,000 | 4,000 | 2,500 |
 | 4→5 | 15,000 | 20,000 | 15,000 | 12,000 |
 | 5→6 | 50,000 | 80,000 | 50,000 | 30,000 |
+| **6→7** | **120,000** | **180,000** | **120,000** | **70,000** |
+
+*(The 6→7 row was **absent** from this table when it was audited — the section
+claimed six tiers and so had no row for the step the code actually offers.)*
 
 Gate check is `Planet.canStartConstruction`: not already building, a next tier
 exists, population ≥ the colonist minimum, and all three stores sufficient.
 
-**Colonists have no natural growth.** Purchase is the only source. Colonists are
-priced at `15 × hops^1.5` credits from your faction's own homeworld, plus the
-energy for one shipment regardless of size — so batching pays, and a distant
-empire is a fuel problem as well as a money one. This makes the 4→5 and 5→6 gates
-shopping trips whose difficulty depends on where your faction's capital happens
-to be. See §11.
+**Colonists have negligible growth on ordinary worlds, and capitals now produce
+them in bulk.** This was `purchase is the only source`, and it was the mechanism
+behind the 23× geography tax (Part VII.6). `RepopulationService.produceColonists`
+now adds colonists to a *controlled homeworld* every 240 ticks, scaled by
+**Citadel level** rather than by population — so it cannot compound against
+itself, and developing your capital is a real reward with no feedback loop
+behind it. Purchase from the capital remains, at `15 × hops^1.5` plus one
+shipment's energy, and now buys the *transport* of goods that exist rather than
+conjuring people at a scarcity price. Colonists are still **not** physical
+cargo — see §9.1, which is the remaining half of this mechanic.
 
 ---
 
@@ -94,8 +126,11 @@ to be. See §11.
 | 3→4 | 60 | 30 min |
 | 4→5 | 120 | 1 hr |
 | 5→6 | 160 | 80 min |
+| **6→7** | **220** | **110 min** |
 
-A full 1→6 is roughly **four hours of actual play**.
+*(The 6→7 row was **absent** here too.)*
+
+A full 1→6 is roughly **four hours of actual play**; a full 1→7 is about six.
 
 **Builds advance only while the game is running.** There is no wall-clock
 catch-up — the countdown is decremented by the tick, so a build does not progress
@@ -121,17 +156,27 @@ the model changes with level.**
 | 4 | 3 | 8,000 | 20,000 | 3.00 | 5.00 | 1.50 |
 | 5 | 4 | 14,000 | 40,000 | 4.50 | 8.00 | 1.70 |
 | 6 | 4 | 22,000 | 70,000 | 6.50 | 12.00 | 2.00 |
+| **7** | **4** | **34,000** | **120,000** | **9.00** | **18.00** | **2.15** |
 
-Three things the code is deliberately explicit about:
+*(The tier-7 row was **absent** from this table — the whole row, added after
+this document's last edit.)*
 
-- **Defence saturates.** It runs 0→4 and is **flat between level 5 and level 6**.
-  A level-6 Citadel buys shield and armour, not a fifth defence level.
-- **Development is deliberately shallow** — 2× at level 6. The stated reason: a
-  steeper curve compounds with type multipliers and population caps into a ~110×
+Four things the code is deliberately explicit about:
+
+- **Defence saturates twice.** It runs 0→4 and is **flat between level 5 and
+  level 7** — both the Citadel and the Zenith buy shield and armour, not a fifth
+  defence level. The stated reason is structural rather than a balance choice:
+  `PortDefenseConfig` tops out at level 4, so there is **nowhere above 4 for the
+  number to be read**, and pretending otherwise would mean inventing a second
+  defence scale that nothing else in the game uses.
+- **Development is deliberately shallow** — 2.15× at level 7. The stated reason:
+  a steeper curve compounds with type multipliers and population caps into a ~110×
   spread between the best and worst possible colony, which erases planet
-  identity. Level is meant to buy **capacity and defence**, not extraction.
+  identity. Level is meant to buy **capacity and defence**, not extraction. Tier
+  7 adds +15%, the same step as 5→6, for the same reason.
 - **Shield is refilled to full** on completion. Hull is clamped up to the new
   armour but is **not healed**.
+- **The garrison is carved out of `storedDrones`, not added to it.** See §8.
 
 Storage and the population cap are *derived* from `level` rather than stored, so
 they can never contradict the numbers printed beside them.
@@ -306,10 +351,11 @@ food stands still rather than spiralling.
 
 | Field | Range | Notes |
 |---|---|---|
-| `productionEfficiency` | `0.5`–`1.5` uniform, rounded to 1 dp, rolled at generation | **Never displayed anywhere.** Roughly half of all generated worlds start below 1.0. |
+| `productionEfficiency` | `0.5`–`1.5` uniform, rounded to 1 dp, rolled at generation | **Now displayed**, as a **World yield** row on the colony card, sourced from `Planet.yieldScale` rather than the raw roll so it cannot disagree with the arithmetic the tick runs. Roughly half of all generated worlds start below 1.0, so this was an unfairness rather than a cosmetic gap. |
 | `productionRemainder` | per-track fraction | Carries sub-unit output between ticks. Persisted. Without it a track yielding 0.03/tick banks nothing, ever. |
 | `supplyTimer` | 0–2,879 | Persisted. |
-| `level` | 1–6 | |
+| `level` | 1–**7** | |
+| `garrisonDrones` | 0–`storedDrones` | Carved out of `storedDrones`, not added. Persisted. `activeGarrison` is 0 below tier 2 (`canGarrison`), and `availableDrones` — the loadable count — is `storedDrones - activeGarrison`, so a garrison is **not inert**: it costs the player fighter capacity the moment it is assigned. |
 | `constructionTicksRemaining` / `constructionTarget` | — | Both persisted. A countdown nobody persists resets to full every tick and the build never lands. |
 | `storedDrones` | — | Derived output, but stored as a normal good. |
 | `storedColonists` | — | Does not exist; population is a single scalar. |
@@ -336,17 +382,32 @@ override over the default.
 
 ## 10. The two-systems warning
 
-**`planet_classes.dart` contains a second, dead citadel system.** Nothing in
-`lib/` reads any of it:
+**`planet_classes.dart` contains a second citadel system, and the situation has
+changed since this section was written.** It used to be entirely dead. It is now
+*partly* live, which is a worse state than either extreme, because the half that
+is read can be wrong.
+
+**Still dead — nothing in `lib/` reads any of it:**
 
 - `CitadelLevel` — a per-tier record of `hours`, `colonists`, `ore`, `organics`,
   `equipment`.
-- Each `PlanetClassSpec.citadels` — a `List<CitadelLevel>` of six tiers per class.
+- Each `PlanetClassSpec.citadels` — a `List<CitadelLevel>` of tiers per class.
 - `citadelAbilities` — a `Map<int, String>` of prose describing the classic
   TradeWars tier abilities.
 
-The `citadelAbilities` text is **sourced and good**, and none of it is
-implemented:
+**Now live — `citadelTierAbilities`**, a `Map<int, CitadelTierAbility>` of
+name / summary / `implemented`, which the **Planet Guide renders**, printing
+`(in game)` or `(not yet built)` per tier.
+
+That `implemented` flag is a **hand-maintained boolean, and it is currently wrong
+in one direction**: the Combat Computer is flagged `implemented: false`, so the
+guide tells the player a capability is not built when the garrison *and* the
+sector presence both are. A boolean next to a table of what exists will drift
+from the code unless something derives it — see Part IX.2, which is one of the
+two fixes this audit calls for.
+
+The `citadelAbilities` prose text is **sourced and good**, and remains
+unimplemented:
 
 | Level | Ability (prose only) |
 |---|---|
@@ -359,37 +420,72 @@ implemented:
 
 The **live** levelling is the completely separate set of tables in `planet.dart`
 (Part I §1–§4), which grants storage, population cap, development, defence level,
-shield and armour — none of the above abilities.
+shield and armour — none of the above abilities. *Seven* tiers of those, now, not
+six.
 
-So: two sources of truth, one wired. Any design work has to decide which it is
-extending. The prose table is a ready-made source of six *distinct* tier
-identities, which the current numeric tables do not have — every level is
-"bigger numbers", with the single exception of defence saturating at 5.
+So: two sources of truth, one partly wired. Any design work has to decide which
+it is extending, and the prose table remains a ready-made source of six *distinct*
+tier identities, which the numeric tables do not have — every level is "bigger
+numbers", with the single exception of defence saturating.
 
 ---
 
 ## 11. Known gaps
 
+> **Re-audited 2026-10-06.** Three of the six items are closed, one is
+> **half** closed in a way that matters, and two are new. The numbering is kept
+> so earlier references still resolve.
+
 Ordered by cost-to-value, not by importance to the design.
 
-1. **`productionEfficiency` is invisible and halves output on ~half of all
-   worlds.** A player comparing two identical Terran colonies finds one produces
-   half as much with no explanation and no way to act on it. The cheapest
-   high-value fix on the list — one label on the colony card.
-2. **The 4→5 and 5→6 gates need purchasing**, and purchase is priced by distance
-   from your faction's capital. Levelling pace is gated on geography the player
-   did not choose. Natural population growth is the real fix.
+1. ~~**`productionEfficiency` is invisible**~~ — **CLOSED.** The colony card
+   carries a **World yield** row sourced from `Planet.yieldScale`, with a
+   tap-triggered bubble naming both halves of that number: the fixed generation
+   roll, and the level-scaled part — which is the only one a player can move, and
+   therefore the only one that justifies levelling. Sourced from the yield rather
+   than the stored roll so the label cannot disagree with the arithmetic the tick
+   runs.
+2. ~~**The 4→5 and 5→6 gates need purchasing**~~ — **CLOSED, and re-aimed.**
+   Capitals now produce colonists in bulk (`RepopulationService.produceColonists`,
+   every 240 ticks, level-scaled). Purchase remains and the distance premium
+   remains, but it now prices the *transport* of people who exist rather than
+   conjuring them at a scarcity price, so the 23× spread became a hauling cost
+   that batching mitigates. See §2.
 3. **Levelling has no effect on freight or trade.** The trade planner reads
-   nothing about the world — not its level, its type, or its storage. A level-6
-   Citadel and a level-1 Outpost have identical freight capability.
-4. **Level 6 buys no additional defence level.** 5→6 is shield and armour only,
-   which makes the final tier's headline less legible than the one below it.
-5. **Invasion and combat are stubs.** The planet screen's Attack action writes to
-   the action log only. Defence, shield and armour are modelled but nothing
-   currently attacks a colony — see §IV.1, which changes the cost estimate.
-6. **Homeworlds are not citadel-linked.** `RepopulationService` drives ship spawn
-   cadence from the homeworld flag, not from citadel level, so a player's capital
-   and their best-developed world are unrelated.
+   nothing about the world — not its level, its type, or its storage. A level-7
+   Zenith and a level-1 Outpost have identical freight capability. **Still
+   open, and deliberately so** — gating `freighterHold` behind a tier converts a
+   shipped convenience system into a late unlock, which is a progression decision
+   nobody has made (Part VII.6.1).
+4. **Level 6 and level 7 both buy no additional defence level.** 5→7 is shield
+   and armour only, which makes the top two tiers' headline less legible than the
+   one below them. The saturation is *structural* — `PortDefenseConfig` tops out
+   at 4 — so this is not fixed by adding a number; it needs a different kind of
+   headline for the top tiers, which is what Doctrine and the restored abilities
+   are for.
+5. **Invasion combat is built; NPC invasion is not.** This entry said "the Attack
+   action writes to the action log only", which was correct when written and is
+   now false. `InvasionService` resolves a real engagement and
+   `planet_screen.dart` commits it, including ownership transfer on a breach. The
+   garrison **does** fire — `activeGarrison` is read and committed through
+   `DroneCombatService`. What does not exist is **an NPC attacking a world**:
+   `NpcGoalType` has eleven values and none of them targets a planet. See Part
+   IX and §9.2.
+6. **Homeworlds are still not citadel-linked.** `RepopulationService` drives ship
+   spawn cadence from the homeworld flag, not from citadel level. Colonist
+   infusion *does* scale with level now, so this is half-closed: developing your
+   capital pays, but the ship yards do not notice.
+7. **NEW — an NPC-held world produces nothing.** Track assignment
+   (`colonistsMinerals` / `Organics` / `Industrial`) happens in exactly two
+   places: the planet screen, which is player-driven, and the generator, which
+   only does it for homeworlds. So a world an NPC captures is a colony with a
+   population and **nobody on any track** — the same "claimed but unstaffed"
+   hole the workforce UI was shipped to close, reopened on the NPC side. This is
+   a prerequisite for NPC colonisation, not a detail of it, and it is why the
+   feature is more than "add a goal".
+8. **NEW — the Planet Guide lies about invasion.** See Part IX.2. A player-facing
+   help screen, which is the exact class of defect Part VI was written to
+   prevent.
 
 ---
 ---
@@ -643,12 +739,45 @@ attaches to an existing, correct system rather than inventing one.
 
 ### IV.7 What does *not* exist
 
-- **No NPC goal attacks a planet.** `raidPort` targets ports only.
-- **No garrison model.** `Planet.defenseLevel` is written by the tier table and
-  displayed; nothing consumes it in a combat calculation.
-- **No natural population growth.**
-- **No freight, planetary demand, or manual port selection** — the trade planner
-  has no player-facing port choice at all.
+*(Two of these four were corrected by this audit — see the strikethrough on the
+garrison, which **is** built and **does** fight.)*
+
+- **No NPC goal attacks a planet.** `raidPort` targets ports only. Still true.
+- ~~**No garrison model.**~~ — **FALSE as of this audit.** `Planet.garrisonDrones`
+  exists, is persisted, is clamped to the tier *and* to spare stock, and is
+  **read by the invasion path**: `planet_screen.dart` passes
+  `planet.activeGarrison` into `InvasionService.plan`, which commits it through
+  `DroneCombatService` at `defensiveOdds`. The garrison fires whenever anyone
+  invades. What is missing is an *NPC* to do the invading, not a garrison.
+- **No workforce assignment on an NPC-held world.** `§11.7` — track counts are
+  written by the player screen or the generator's homeworld setup, nowhere else.
+- **No natural population growth on ordinary worlds** — capitals produce in bulk
+  (§11.2), which is the deliberate re-aiming and not an oversight.
+- **No tier-gated freight, planetary demand, or manual port selection** — the
+  trade planner has no player-facing port choice at all.
+
+### IV.8 Sector deployed drones — built, and the closest thing to an NPC border that exists
+
+This is new since the brief was written, and it is directly relevant: **NPC
+factions now hold sectors, screen them, and react to each other.**
+
+`Sector.sectorDrones` / `sectorDroneOwner` / `droneStance` (toll / defensive /
+offensive), a control behind the **Sector Actions** button, three visibility
+surfaces, and `SectorScreenDeployment` planning NPC posts at the things a faction
+owns that matter — capital, ports, claimed worlds — within two hops of the
+capital, at most four, half its spare drones pooled.
+
+**Every NPC warp commits through one hook**, so an NPC entering a screened sector
+resolves the same way whatever the owner is: a toll is paid or the pilot turns
+back, a defensive screen is fought on the eyeball, an offensive screen opens
+fire. That is already the mechanic the *Combat Computer's* second dial describes
+— the source tables say both halves in one sentence for tier 2, and this is that
+half, working.
+
+**What this means for the citadel programme:** the sector-presence half of the
+Combat Computer is not a proposal any more, and **NPC-versus-NPC screen
+encounters already work**. The remaining trigger for both stances is that
+**nothing invades a world**, which is why `§11.5` sits where it does.
 
 ---
 ---
@@ -1010,13 +1139,13 @@ was decided.
 
 | # | Question | Status |
 |---|---|---|
-| 1 | Tier count — more tiers, or specialisation? | **Answered.** Six tiers, specialisation at 4+. Both reviews converged independently (VII.2). |
+| 1 | Tier count — more tiers, or specialisation? | **Answered, then revised.** Both reviews converged on *keep the tiers, specialise instead of extending*. The tier count then went to **seven** anyway, to seat the restored abilities (VII.9 / Decisions taken since). Current count is **7** — see Part I §1. |
 | 2 | Loss — tier loss, garrison, build progress? | **Answered, and reversed.** Integrity % and damage states; level stays a permanent achievement. The first review's tier-loss proposal is withdrawn (VII.3). |
 | 3 | Type × level — should grants vary by type? | **Partly answered.** Yes, and the ore-fed cannon is the worked example. The open part is legibility in the UI without a 10 × 6 matrix. |
 | 4 | Supply lanes — reserve, throughput, does the port economy survive? | **Open**, and now the largest economic decision in the system (Part II.B). Not blocking anything before step 7. |
 | 5 | Efficiency reroll — band or full range? | **Moot.** A tier-granted reroll was dropped in favour of simply *showing* the roll (step 1 of Part VII.9). The identity objection stands if it is ever revived. |
 | 6 | Sector influence — split into three designs? | **Open**, and answered in the negative: it was not accepted as a tier ability. Revisit only if attraction (step 3) is insufficient. |
-| 7 | Capital-gated capability? | **Answered.** Transwarp is the level-6 capstone; **Interdictor is capital-gated**, which gives a Capital Citadel an identity no ordinary level-6 world has (VII.8). |
+| 7 | Capital-gated capability? | **Answered, then revised.** **Transwarp is the capstone — now at tier 7**, and **Interdictor is capital-gated**, which gives a Capital Citadel an identity no ordinary top-tier world has. (VII.8 said level 6; the seventh tier moved it.) |
 | 8 | Attraction vs repulsion? | **Answered: both.** Repulsion is the restored abilities; attraction is the multiplayer shadow (VII.7), which is the single-player half of multiplayer economics. |
 | 9 | The second economy axis? | **Deferred — and the hold is explicitly not it.** The 5,000-unit freighter stays ungated and unchanged, and player ship holds are a different system with no effect on it (below). |
 | 10 | Endgame rarity — a number, not an adjective? | **Open.** Depends on the Transwarp decision. |
@@ -1156,15 +1285,104 @@ and it does not exist. It is the natural companion to invasion combat.
 
 ### The honest state of tier 2
 
-The garrison is built and **cannot fire** — nothing attacks a world. The sector
-presence is **not built**. What exists today is the garrison's *allocation*, and it
-is not inert: garrisoned drones cannot be loaded onto a ship, so the allocation
-costs the player fighter capacity immediately.
+**Corrected by the 2026-10-06 audit. This said "the garrison is built and cannot
+fire — nothing attacks a world", which is half true and wrong in the way that
+matters.** The garrison *does* fire: `activeGarrison` is read and committed
+through `DroneCombatService` whenever anyone invades. What does not exist is an
+**NPC** to do the invading, so in practice the garrison only ever answers the
+player. The allocation is not inert either — garrisoned drones cannot be loaded
+onto a ship, so the assignment costs fighter capacity immediately.
+
+The sector presence was also called "not built" here, which was true when written
+and is now the largest piece of shipped work in this system. See §IV.8.
+
+The sector presence now has a **control, three surfaces, and three stances**, and it
+is called **Deployed Drones** on every visible surface — "screen" is gone from the
+UI. The state is written to `Sector.sectorDrones` / `sectorDroneOwner` /
+`droneStance`, set from the **Sector Actions** button on the sector screen, and the
+count sits on that button's face so a rival's garrison is legible without opening
+anything.
+
+**`DroneStance` is `toll` / `defensive` / `offensive`** — and the `none` member is
+gone. It used to mean both "no drones deployed" and "drones told to hold fire", so
+whether anything was deployed and what it did shared one field, and every reader had
+to check the drone count to know which was meant. `Sector.hasDroneScreen` already answers the
+first question, so the enum now says only the second. Old saves migrate forward:
+`none` reads as `toll`, which is a *correct translation* rather than a coercion,
+because its second meaning is exactly a toll under a name nobody could say aloud.
+
+**The toll is half a credit per drone** — five credits per ten — as a derived getter
+(`Sector.droneTollCredits`), so the figure quoted on the button, in the panel, and by
+whatever charges it later cannot drift. It is zero for any other stance and zero when
+nothing is deployed: an absent toll is not a free one, and quoting a price for open
+space would be inventing one. The button prints `2.5K cr toll` rather than the word
+`toll`, because the decision on arrival is pay-or-fight and a stance word does not
+let anybody make it.
+
+**Deployed drones are now visible in the sector** on three surfaces, because a
+threat nobody can see is not a threat:
+
+- a **Sector Contents entry**, ordered ahead of the hazard, gated on
+  `hasDroneScreen`, quoting the count and the toll;
+- a **ringed WHITE marker on the tactical map**, with a legend row. White, not
+  `factionColor(owner)`: a Vinari screen read as a Hardware Emporium at a glance.
+  Whose it is lives in words where there is room (the contents row, the button
+  subtitle); the map only says *that* one is here;
+- the **neighbouring sector's warp-chip tooltip**, which is the only place a pilot
+  learns a sector is held *before* committing to the warp, and the only one of the
+  three that costs no layout — the chip is pinned to being a bare number.
+
+**NPCs now meet deployed drones, and deploy their own.** Every NPC warp commits
+through a single hook that resolves the destination first: a toll takes its toll
+(pay or turn back), a defensive screen is fought when the pilot's eyeball says
+win — or when aggression says fight anyway — and otherwise turned back, and an
+offensive screen opens fire without asking. Retreats are remembered for five
+minutes and bent around like feared sectors, so a turned-back pilot does not march
+straight back in next tick. Tolls accrue on the sector for the owner to collect
+from the Sector Actions dialog. Same faction passes free; no drones means no fight.
+
+NPC factions field their own, and **the density is what makes it a strategy
+rather than a tax** (`SectorScreenDeployment`): a faction screens what it owns
+that matters — its capital, its ports, its claimed worlds — within two hops of
+that capital, at most four posts, one per sector, and half its spare fighters
+pooled and split across them. Stance follows the asset: capitals and claimed
+worlds fight, ports toll. A lost capital loses only its own post; the rest of the
+border stays, because a claim does not turn neutral the same tick the yards run
+cold.
+
+**Sectors 1-*fedSpaceEnd* are a safe zone: no deployed drones, by anyone, for any
+reason.** (The brief said 1-10; the setting defaults to **9**, and it is the
+game's own Federation border — so this follows the setting rather than restating
+it. Changing the default to 10 is one line in `GameSettings.defaults()`, and it
+also moves the generated FedSpace topology, which is why it is a decision rather
+than a rename.)
+Enforced in three places — the deploy handler refuses, the Sector Actions modal
+states the rule in prose and offers no deploy control, and the NPC planner skips
+the sector — and the capital is deliberately *not* a special case, because
+`_assignOneHomeworld` already places capitals outside FedSpace so the rule costs
+the design nothing. Recall is not gated: taking your own drones home is not
+deploying them.
+
+What is *still not* built: **the player meeting deployed drones.** NPC entries are
+resolved in the tick, but a player warping into a screened sector faces no
+prompt — no pay-or-fight choice, no retreat, no toll deduction. The decision
+table exists (`SectorScreenEncounter.resolve` takes any entrant in principle,
+though it is typed for NPCs today); the warp confirmation that would offer it
+does not. **Sector denial for players remains undesigned** — see the open items
+below — and until it lands, screens tax only NPC traffic.
 
 The remaining gap is not a number. It is that **the entire defensive half of the
 citadel spine is currently decorative** — defence level, shield and armour all rise
 with the tier and nothing reads them. Invasion combat is what makes three of the
 six grants real.
+
+One implementation note worth carrying forward, because it is the same shape as the
+sector-presence work and will recur the moment transwarp lands: the control that
+sets these numbers lives behind a **modal**, and a modal is not part of the widget
+subtree that opened it. It therefore cannot read the screen's state the way a panel
+in the tree can — it takes a `Player Function()` getter and re-reads after every
+request. A transwarp dialog will need the same, plus considerably more care about
+what happens to a **build in progress** when the world changes sector.
 
 ### Still outstanding — and the one tuning question is now closed
 
@@ -1211,3 +1429,543 @@ through a tick's production pass, read by a screen that repaints on the write
 signal, can show a world whose colonies have produced but whose port has not yet
 regenerated. None of the systems above needs atomicity across the whole universe
 today; that is the thing to check when one does.
+
+---
+
+# Part IX — Code audit (2026-10-06)
+
+This is the audit that corrected Parts I, IV and VII above. It is recorded here
+rather than applied silently because **the corrections are the evidence** —
+several of them are the exact defect this document's own Part VI was written to
+prevent, which is worth seeing happen in its own subject matter.
+
+Everything below was checked against the code, not inferred.
+
+## IX.1 Part I was stale in four places
+
+| § | Claimed | Actual |
+|---|---|---|
+| §1 | six tiers | **seven** — `Zenith` is in `levelTitles`, and `maxLevel` derives from its length |
+| §2 | no 6→7 row | **120,000 / 180,000 / 120,000 / 70,000** |
+| §3 | no 6→7 row | **220 ticks** (110 min) |
+| §4 | no tier-7 row | shield 34,000 · armour 120,000 · storage 9.00× · cap 18.00× · dev 2.15× · defence **still 4** |
+
+**The wrong half was first.** Part I is the section a reader is told to trust,
+and the *later* section ("Decisions taken since") was the correct one. A document
+that contradicts itself with the reliable half wrong sends the next reader to
+re-derive the tier count from `planet.dart` — which is what this audit did.
+
+Two smaller corrections in the same tables:
+
+- §11.1 said `productionEfficiency` is "never displayed anywhere". It is displayed,
+  as **World yield**.
+- §11.2 said colonists have no natural growth. Capitals produce them in bulk.
+- §8 said `level` ranges 1–6, and had no row for `garrisonDrones` at all.
+
+## IX.2 Two live lies in the shipped Planet Guide
+
+These are worse than a stale design document, because a player reads them.
+
+1. **`planets_knowledge_base.dart:228`** states: *"Invasion — attacking and
+   capturing a defended world — is not implemented yet."* It is implemented. The
+   Attack button calls `InvasionService.plan`, commits it, transfers ownership
+   on a breach, and applies a reputation charge.
+2. **`citadelTierAbilities[2]` is flagged `implemented: false`**, so the guide
+   prints `Combat Computer (not yet built)` — while the garrison and the sector
+   presence are both shipped. The `implemented` flag is a hand-maintained boolean
+   next to a table describing what exists.
+
+**The general rule, and it is the one this document has now broken twice:** a
+boolean that says whether a feature exists will drift from the code, because
+nothing makes it agree. The fix is to **derive** it — `canGarrison` is already
+derived from `level`, and the ability flag should read from the same shape of
+truth rather than being typed by hand. A help screen is the artifact, so "it
+still renders" is not "it is still true".
+
+## IX.3 Stale claims elsewhere
+
+| Where | Claimed | Actual |
+|---|---|---|
+| §IV.7 | "No garrison model… nothing consumes it in a combat calculation" | `activeGarrison` → `InvasionService.plan` → `DroneCombatService` |
+| §VII.9 steps 1–2 | pending | **both complete** |
+| §VII.5 | "every screen holds its own copy of the universe" | **closed** — storage shares one graph; `planet_screen.dart` lost ~400 lines of reconciliation |
+| §VII.5 | transwarp needs "the private-copy persistence problem" resolved | that problem is gone; the sector cap and the four pathfinding consumers remain real |
+| §10 | `citadelAbilities` is the only ability table | there is a **second, live** one (`citadelTierAbilities`), rendered by the guide |
+| §11.5 | invasion is a stub | built |
+| "honest state of tier 2" | garrison cannot fire | it does fire, against the player |
+
+## IX.4 What is genuinely left, in the order it should be done
+
+Steps 1–2 of Part VII.9 are done, so this is the remainder of that list with the
+audit folded in.
+
+| # | Item | Status | Cost |
+|---|---|---|---|
+| 0 | **Fix the two Planet Guide lies** (§IX.2) | not started | ~1 hour, each with a guard |
+| 1 | **Legibility** — citadel level visible outside the planet screen | not started | **small.** `galaxy_map_painter.dart` draws a 4px circle per world with no level, no glyph, no badge. A Zenith is indistinguishable from an empty rock from orbit. |
+| 2 | **Colonists as physical cargo** (`planets.md`) | not started | small–medium, and self-contained |
+| 3 | **Port growth on unowned ports** (`planets.md`) | not started | small, pure balance |
+| 4 | **NPC invasion** | not started | **the gate for everything military.** Mechanics are ~80% built; the policy is the whole design — and the policy is now *economic*, not territorial (Part X.4). |
+| 4b | **NPC planet economy** — sell orders, revenue collection, track staffing | not started | **three small links, not one feature.** Without them a captured world produces nothing and sells nothing, so an NPC colony is worth less than the rock it replaced (Part X.7). **Must not precede 4.** |
+| 5 | **NPC colonisation** (`planets.md` #2) | not started | depends on 4, **and on a workforce assigner that does not exist** (§11.7) |
+| 6 | Restore the abilities that need nothing new | not started | needs 4 to be meaningful |
+| 7 | Doctrine at 5 | not started | first real design item |
+| 8 | Supply routes | not started | the large economic question |
+| 9 | Transwarp | not started | last, per §VII.5 |
+
+**On the order, and why item 1 is ahead of item 4.** Item 4 is the important one
+— it is what makes the defensive half of the citadel spine real. But item 1 is
+an afternoon, and doing it first means every subsequent item becomes *visible on
+the map as it lands*, which is the argument Part VII.9 step 3 made and it is
+still the right one.
+
+---
+
+# Part X — NPC invasion and colonisation
+
+The trigger for both Combat Computer dials, and the top item on both documents'
+remaining lists. Mechanics and policy are separated here deliberately, because
+they have very different shapes: **the mechanics are largely built and the policy
+does not exist at all.**
+
+## X.1 What is already built
+
+| Piece | State |
+|---|---|
+| `InvasionService.plan` | **pure, and parameterised on the attacker.** Takes any entrant's drones, odds, hull and shields. It has never once been tied to the player. |
+| `WorldDefenseStats.forWorld` | reads a levelled citadel as a defender: defence level, shields, hull, firepower, special ability |
+| `DroneCombatService` | wave attrition, symmetric permanent loss, sub-unit casualties carried |
+| Player committer | `planet_screen.dart::_invadePlanet` — reads `activeGarrison`, charges the attacker **always** (a repelled raid still costs drones), and transfers ownership on a breach |
+| Reputation | `_claimPlanet`'s charge already exists and is already correct — keyed on **creator vs owner**, so capturing first cannot launder it |
+| Sector border | deployed drones, NPC posts at capital/ports/claimed worlds, and **NPC-versus-NPC encounters already resolving** in `_commitHop` |
+
+**So the honest framing is the same one Part II.A made about ports, now
+applied to the *attacker*:** invasion is a committer, not an engine. What is
+missing is a goal, a motive, and a set of decisions about what an NPC does to a
+world it takes.
+
+## X.2 Two structural constraints, both favourable
+
+**1. The tick may write a world and must never write a player.** This is the rule
+that ate colonist recruits twice, and it is why trade jobs credit a *world* and
+the screen moves money to the pilot. NPC invasion is the same shape: it captures
+a `Planet`, which the tick owns. **No player is involved**, so nothing here
+reopens that hazard.
+
+**2. Ownership transfer already cascades into three shipped systems.** Capturing
+a world is not one state change:
+
+- `RepopulationService` gates ship production on homeworld control, so a
+  captured capital's **yards go cold** — and recapture restores them, so it is
+  reversible rather than terminal.
+- `SectorScreenDeployment`'s capital post is withdrawn when the capital is lost
+  (already built and guarded), so **that sector opens up** — the border visibly
+  moves.
+- `RepopulationService.produceColonists` stops, so the **colonist supply for that
+  faction's whole empire stops**, because every purchase routes through
+  `homeworldSectors`.
+
+All three exist. An NPC capture is a single call and a large consequence, which
+is a good ratio for a feature to have.
+
+## X.3 The open design questions
+
+**Q1 — Against whom?** Not "any enemy". Three candidate gates, and they are not
+equivalent:
+
+- *Hostility only* (`FactionHostility.areHostile`, the rule the AI and the chatter
+  already share): predictable, but it makes every permanent enemy a permanent
+  war and leaves the peaceable galaxy inert.
+- *Opportunism* — take an **undefended** world (tier 1, `canGarrison` false)
+  adjacent to territory you hold: gives tier 1 its teeth, which is the most
+  interesting line in the source prose, and it is *self-limiting* because there
+  are few undefended worlds.
+- *Need* — a faction with no controlled capital takes one, which is the
+  colonisation story and closes `planets.md` #2 in the same move.
+
+**Recommendation: opportunity + need, not hostility alone.** A faction expands
+into empty undefended worlds and, if it has lost its capital, takes one back.
+Hostility can later be what lets it take a *defended* one. This avoids inventing
+a war economy and it makes the tier-1 undefended rule do work.
+
+**Q2 — Capture, plunder, or destroy?** `InvasionOutcome` has two members and is
+explicitly undecided about this: `breached` means the garrison was stripped and
+"whether it is captured or destroyed is not decided here". The committer decides,
+and the player's committer always captures. For an NPC the answer should probably
+be conditional, because it is the difference between a border and a wasteland:
+
+- **Capture** if the faction can staff it — and staffing is `§11.7`, which does
+  not exist yet.
+- **Plunder** if it cannot: take the stores, leave it a ruin.
+- **Destroy** only via the Atomic Detonator / gravity path, which are the only
+  other ways into `Planet.destroy()` and should stay the *player's* tools.
+
+**Q3 — What does "no loss state" cost us?** Part VII.3 answered this with
+Integrity % and damage states rather than tier loss, and that answer stands
+unchanged. It is worth restating that an NPC capture is *also* a loss state —
+arguably the first one in the game — and it is the cheapest possible test of
+whether Integrity composes, because it arrives from a system that already
+transfers ownership.
+
+**Q4 — Can an NPC hold what it takes?** This is `§11.7` and the real cost.
+Track assignment exists in exactly two places, both player-side. **An
+NPC-captured world is a colony with a population and nobody on any track**, so it
+would be strictly worse than the unclaimed rock it was — a captured world that
+produces nothing is not a conquest, it is a liability with a flag on it.
+
+Three options, in ascending cost:
+
+1. **Staff on capture**, once, from the faction's existing population — one
+   function, no scheduling, and it makes a capture immediately legible on the
+   colony card.
+2. **Staff from capital production**, the same source `ColonistSupply` uses for
+   the player, so an NPC empire grows the way a player one does.
+3. **A workforce-rebalance service** in the tick, which is the general answer and
+   also fixes an NPC colony that empties its tracks over time.
+
+**Recommendation: option 1 now, option 3 later.** Option 1 is small and makes the
+feature honest; option 3 is the one that would make NPCs *manage*, which is a
+bigger ambition than this feature.
+
+## X.4 The capture decision is an economic one, and the model already has the numbers
+
+This section supersedes the "opportunism + need" motive proposed above, which was
+wrong about *why*. A planet is not worth taking because it is undefended or
+because you need a capital — it is worth taking because **a world is a
+production asset**, and because of one specific output.
+
+**Measured, fully staffed at each track's optimum, level 1:**
+
+| Type | colonists | goods/day | goods at live port prices | drones/day |
+|---|---|---|---|---|
+| Ocean | 300,000 | 56,000 u | **~6.2M cr** | **3,733** |
+| Lava | 100,000 | 50,100 u | ~2.1M cr | 1,002 |
+| Mountain | 60,000 | 15,000 u | ~1.1M cr | 1,250 |
+| Jungle | 90,000 | 13,500 u | ~1.3M cr | 1,125 |
+| Terran | 45,000 | 8,295 u | ~0.7M cr | 829 |
+| Desert | 60,000 | 10,240 u | ~0.45M cr | 682 |
+| Barren | 40,000 | 6,866 u | ~0.33M cr | 381 |
+
+Two consequences, and the second is the important one:
+
+**1. The goods are a real fortune.** A single well-run Ocean world is worth
+more per day than the *entire galaxy's* combined port treasury was measured at
+(455M credits) — over a month of play. So the capture motive is simply "this is
+money", and the galaxy cannot have many colonies without the economy breaking.
+That is the absorption overshoot in `planets.md` arriving a second time, in a
+new place, and it is a balance problem rather than a design one — but it must be
+sized **before** NPCs are allowed to accumulate colonies freely.
+
+**2. Drones have no liquid market, which is what actually makes them the
+strategic output.** One drone costs **15,000 credits + 100 scrap metal + 5
+scrap tech** at the emporium (`droneCostCredits` and friends) — and the
+*no-selling-drones* decision holds, so that is the **only** way a drone becomes
+credits. So the printed 3,733 drones/day on an Ocean world is **not** 56M
+credits/day. It is:
+
+- **a garrison**, which defeats one invasion;
+- **an invasion force**, which takes other planets;
+- **loadout capacity**, worth 15,000 cr each *only while the player can field
+  them*, bounded by `maxDrones`.
+
+Which means the drone output is a **military budget**, and the user's point lands
+exactly: **planets are the cheapest drones in the game**, because production is
+free and the emporium is not. An NPC that captures a world does not get richer
+immediately; it gets *more drones per day*, forever, and drones are the only
+thing that takes planets.
+
+**So the capture rule is a rate, not a threshold:** take worlds for *drone
+production per day*, which is
+`sum(outputPerDayFor(track)) / classSpec.colonistsPerDrone`. Every input is
+already on the model and none of it needs new state.
+
+## X.5 The garrison is a drone sink, so "how many drones do I leave" is already answered
+
+**The garrison is carved out of `storedDrones`, and `availableDrones` is
+`storedDrones - activeGarrison`.** So drones you garrison are drones you cannot
+load onto a ship. That is the answer to the user's question 1, and it is not a
+design decision — it is already the arithmetic on screen:
+
+- **Defence** is a claim on the same resource as **offence**, not a free upgrade.
+- A garrisoned world is a world you cannot raid with, and the emporium cannot
+  replace those drones quickly.
+- **Larger garrison = better defence but fewer drones in the hold**, which is
+  precisely the trade-off in the user's point 4.
+
+**The one thing missing is a cost to *changing* the answer.** `assignGarrison` is
+instant and free, so an NPC facing an incoming invasion can re-strip its garrison
+the moment it sees the attacker. Whatever drives NPC garrisons must **commit**,
+or the garrison is not a decision. The trade-off above is only real if the
+allocation is sticky for a window — which is exactly the kind of field this
+project has paid for getting wrong once already (`productionRemainder`, the
+gateway keep, the escrow slice). Persisted, defaulted, and tested across a
+reload.
+
+## X.6 "Drain it and destroy it" — the model says yes, and says why
+
+This is the user's point 2, and it turns out to be **nearly free**, because of
+two things already true:
+
+- **`Planet.destroy()` exists and is correct**: it zeroes population, stores,
+  orders, incidents, order history, build timers, zeroes the garrison, and the
+  caller removes the world from `sector.planets` (with `destroy()` called
+  *first*, so a detached copy cannot keep producing into a world that no longer
+  exists). Everything in §IV.4 is already true.
+- **Capture leaves the faucet running.** A breach strips the garrison and
+  transfers ownership, and production is untouched — the world's three tracks are
+  still staffed by colonists the invader did not remove. So **capturing is not
+  denial**: the new owner keeps the output and starts collecting it.
+
+Which means the AI's choice is exactly the user's:
+
+- **Capture and grow** when the world's output justifies the garrison — which
+  is the whole population of worlds worth taking, since output scales with
+  colonists and colonists are what a grown colony has.
+- **Drain and destroy** when it does not. An undefended level-1 world with **no
+  colonists on any track** produces literally nothing — that is the fixture the
+  whole "unstaffed colony produces zero" property implies — so taking it gains
+  nothing and garrisoning it costs drones. **Plunder the stores, then destroy.**
+- This is not a special case to code; it is the same arithmetic as X.4 with the
+  population term left in.
+
+**The obvious third option, and it is the spite case (the user's point 3).**
+Destroying a developed world purely to deny it. The player already has exactly
+this item — the Atomic Detonator — and it is already priced:
+`ReputationActions.destroyWorld = -128`, a quarter of the way to the mid ranks,
+charged against **`creatorFaction ?? owner`**, which is deliberately not
+launderable by capturing the world first. **If NPCs may destroy freely, that
+price is the only thing standing between them and a griefing vector against the
+player**, so it needs an answer (see X.7).
+
+## X.7 What the NPC economic loop needs, and it is three links, not one
+
+The user's framing — *take a world, grow it, sell what it makes* — is **not
+implemented for NPCs, and the gap is wider than "add a goal"**. Checked:
+
+| Link | State |
+|---|---|
+| NPC places a sell order | **Missing.** `PlanetTradeService.createOrder` has exactly **one caller in `lib/`**: `planet_screen.dart`. No NPC ever sells anything a world produced. |
+| NPC collects the revenue | **Missing, and asymmetric.** `Planet.accumulatedRevenue` is read and zeroed only by `planet_screen.dart`. Ports have an NPC collector (`npc_goal_executor.dart` collects `port.accumulatedRevenue`); **planets have none**. |
+| NPC staffs the tracks | **Missing.** `§11.7`. Track counts are written by the player screen or the generator's homeworld setup, nowhere else. |
+
+**So an NPC-captured world is a colony with a population, nobody on any track, no
+sell orders, and nobody to collect the money** — it produces zero and is worth
+less than the rock it replaced. Three small links, and they are the actual
+difference between "NPCs take planets" and "NPCs benefit from taking planets".
+
+The port precedent is the pattern for each: an NPC revenue collector already
+exists at `npc_goal_executor.dart:462`, so the planet one is a sibling of a
+working system rather than a new idea.
+
+## X.8 Two open questions this framing raises
+
+**Does an NPC selling planet goods need the full `TradeJob` machinery?** Selling
+at live port prices is the shipped, correct answer (one price per commodity, no
+invented tables), so reusing `PlanetTradeService` is right — but an NPC does not
+need *freight cover* priced per order, or an *incident ledger* to read. The
+cheapest honest shape is a **shared planner with a different committer**: NPC
+sales place a single-share order, the tick advances it, and the revenue lands on
+the world as it already does for the player. Which means the same "what the
+player promises" discipline applies: the NPC must not get a *better* deal than the
+player for the same route.
+
+**Is destroying the player's colony something NPCs ever do?** This is the honest
+edge of the design, and it should be decided before it is built rather than
+discovered in play:
+
+- **Against another faction's NPC colony** — cheap, safe, and it makes the galaxy
+  feel contested. No player consequence needed.
+- **Against a player's world** — the griefing vector. It needs either a
+  reputation charge that lands somewhere (which means NPCs need a standing or
+  notoriety-for-*reputation* axis — `NpcShip.notoriety` is explicitly the
+  *other* stat, the AI's threat scalar, and must not be overloaded) or a
+  structural limit (they only ever raid what they can profitably hold, which
+  excludes spite by construction).
+
+**Recommendation: gate destruction on profitability, and leave spite to the
+player.** A profit rule gives drain-and-destroy as the *low-value* branch and
+spite as nothing at all, without inventing an NPC reputation system this feature
+does not otherwise need. If spite is wanted later it should arrive as its own
+decision with its own cost, not as a side effect of an invasion rule.
+
+**Q5 — Does a player ever lose a world?** Nothing invades a player, and the
+brief's open item — sector denial, i.e. a *passage* mechanic rather than a combat
+one — is genuinely undesigned. **Recommendation: ship NPC→NPC first.** It is the
+entire feature as described, it needs no answer to "what does a player do when
+attacked", and it leaves the player-facing half for when that question has a
+design rather than a guess.
+
+---
+
+# Part XI — NPC colonisation, built (2026-10-06)
+
+Three of the four links in `Part X.7` now exist, driven from the tick. **The
+fourth — NPC capture itself — is deliberately not built, and §XI.5 says why it
+cannot be yet.**
+
+## XI.1 What shipped
+
+| Link | Where | What it does |
+|---|---|---|
+| **Stewardship policy** | `lib/services/npc_ai/planet_colony_ai.dart` | Which worlds an NPC tends, the workforce to put on them, the colony cap, and the seeding figure |
+| **Conquest valuation** | `lib/services/npc_ai/planet_invasion_ai.dart` | `droneRatePerDay` (the valuation), `isWorthTaking`, `canBeat`, `findTarget`, `hasTarget` |
+| **The tick pass** | `lib/services/npc_colony_service.dart` | One pass that staffs, sells and banks — run from `GameTickService` as `tick_npc_colonies` |
+| **Garrison commitment** | `Planet.commitGarrison` + `garrisonLockedUntil` | The garrison is a posting, not a dial |
+
+Both new AI files are **pure** — no clock, no storage, no RNG — so the decisions
+are testable without the tick. `NpcColonyService` is deliberately deterministic
+(§XI.4).
+
+### Two new model fields, both persisted
+
+| Field | On | Why it is on the model |
+|---|---|---|
+| `colonySellTimer` | `Planet` | A sell cadence the save does not carry is a colony that exports once per restart. `productionRemainder`'s lesson, and the guard for it **decodes the stored JSON** rather than calling `loadUniverse()` — which now hands back the live graph and would prove nothing |
+| `garrisonLockedUntil` | `Planet` | A lock that resets on reload is worse than no lock: the one case the lock exists for is quitting mid-invasion |
+
+## XI.2 The garrison commitment
+
+`assignGarrison` was instant and free, so a pilot facing an invasion could
+re-strip the garrison the moment it saw the attacker, hold nothing, and lose
+nothing. `commitGarrison(count, tick)` now sets the garrison and locks it for
+`Planet.garrisonCommitTicks` (120 ticks, two hours of play).
+
+**Why a cooldown and not a credit cost.** A cost needs an NPC economy to price
+against and makes the garrison a *purchase* rather than a posting. A cooldown
+needs no economy and makes the garrison legible on the colony card as "you can
+change this in 40s" — which is the information a player needs to decide at all.
+
+**`assignGarrison` deliberately remains**, for the cases where a lock is wrong: a
+breach stripping a garrison it has already lost, `destroy()` zeroing a world, and
+a legacy save with no stamp. **A garrison taken by force is not a posting you
+chose**, so it does not start a commitment clock. That distinction is the entire
+reason there are two methods rather than a flag.
+
+## XI.3 Two defects this work found, both in shipped code
+
+**1. The tick reached into the player's own colony.** `NpcColonyService` seeded
+"empty" colonies, and its first definition of empty also accepted *"has people,
+but nobody on a track"* — which is exactly what a world looks like **mid-colonist-
+recruitment**, and what a player's own freshly claimed world looks like.
+`colonist_transit_tick_test.dart` recruited 1,000 colonists, ran a real tick, and
+found **630,010** on disk.
+
+Two independent guards now, and the reason there are two is the point:
+
+- **`isUnstaffedColony` requires `population <= 0`.** An AI must not act on an
+  ambiguous case.
+- **The tick passes `excludedFaction`** — the player's faction — exactly as
+  `PlanetProductionService.process` already does for reputation. **The tick
+  cannot pass a player, so it passes the player's *faction* and everything keyed
+  to a principal is scoped by it.**
+
+**A rule whose guard is optional is not a guard**, and that is the
+"a rule with no caller is not a rule" shape pointed the other way: the first
+guard was opt-in, the caller that omitted it got destructive behaviour with no
+error, and only an unrelated test noticed.
+
+**2. The world's guns fired once for the whole invasion.** `InvasionService.plan`
+applied `world.firepower` a *single* time, before the garrison fight, so a
+world's entire defensive half was one number regardless of how long the invasion
+ran. **Measured: a level-7 Zenith (34,000 shields, 120,000 armour) was breached by
+6,000 drones — the same cost as a defenseless level-1 rock.** `levelShield` rises
+34,000-fold from tier 1 to tier 7 and changed nothing.
+
+It now fires **once per garrison wave**, which is what a battery does, and is
+derived from the waves the engine already produced so the firepower and the
+garrison's attrition stay in step by construction. `garrisonFought` is derived
+from *which volley* killed the attacker, so a world that wins outright still
+"commits nothing" — the property `invasion_service_test.dart` pins.
+
+## XI.4 Selling, and the rule it follows
+
+NPC colonies sell through the **same shipped planner** as the player:
+`PlanetTradeService.createOrder`, same live port prices, same reservation
+accounting, same `plan()`. The differences are about *who* is selling, not what
+it pays:
+
+- **No freight cover**, and the premium is *reported* rather than silently
+  dropped. The indemnity is a tally `GameShell` drains by player id; an NPC order
+  uses a faction-scoped id, so cover would bank money under a key nothing drains.
+  The guard pins the **premium**, not the pot — asserting the pot alone could not
+  fail, because indemnity only accrues on a *failed* run and the fixture's run
+  succeeds.
+- **A reserve of 60 ticks of the world's own output**, so this service cannot
+  *cause* the supply warning it would be blamed for. Expressed in ticks rather
+  than units for the reason every other derived figure in this model is.
+- **Harsh types keep the organics they were shipped.** A gap is not a rate: Lava
+  produces no organics, so a reserve computed as a multiple of its own output
+  would be zero and it would sell the food it depends on.
+- **One commodity, one order, one sale per faction per pass.** The shipped planner
+  already splits an order across ports, so splitting here too would be two
+  systems doing one job — and the per-commodity loop would let one colony drain
+  four ports' demand in a single pass.
+- **Deterministic.** No RNG anywhere in the service: the planner picks
+  nearest-first, the surplus rule picks the largest, the reserve is arithmetic.
+  A coin flip would buy nothing and make "why did that colony sell ore this pass"
+  unanswerable.
+
+**Nothing writes a player.** Money accrues on the *world* and is banked there.
+A faction's treasury is not a ship's treasury — `NpcShip.credits` is per-pilot and
+a faction has many pilots — so paying one from a shared pot needs an account that
+does not exist. Ports solved the identical problem with
+`npc_goal_executor.dart:462`, and this is its sibling.
+
+## XI.5 Why NPC capture is *not* built yet — the blocker
+
+**The conquest valuation, target selection and dry run are all built and
+tested** (`PlanetInvasionAi`). What is missing is the goal that uses them, and it
+is blocked on a real defect:
+
+> **Nothing in an invasion spends a world's shield pool or armour.**
+> `InvasionService.plan` *reads* `world.shields` and `world.hull` and never writes
+> them. So the world's structural durability is a displayed number, and
+> **`canBeat` cannot distinguish a defended world from an undefended one** —
+> every world above tier 1 costs the same to take.
+>
+> Shipping NPC capture on top of that would have every faction in the galaxy
+> strip player Citadels for 6,000 drones, which is the opposite of making the
+> citadel spine real.
+
+**The fix needs a number that has no source.** The source tables price a world's
+*output* in ore ("1 ore per 1 damage") but say nothing about what a drone does to
+a citadel's structure. So this is a design decision, not a defect this codebase
+can close by itself. Three candidates, none chosen:
+
+| Option | Shape | Cost / risk |
+|---|---|---|
+| **A. Surviving drones chew the structure** | After a breach the invader's remaining drones assault shields then armour at some rate | One constant. Makes garrison size and fleet size matter. Needs the rate chosen |
+| **B. Shields scale the garrison** | A world's shield pool multiplies the garrison wave it commits | Smallest change, and it makes `levelShield` matter. But armour stays decorative |
+| **C. Port siege rate, reused** | `PortCombatService` already prices structural damage as `attackerFirepower` per round; a world takes the same rate | No new number at all, and the two spines stay one spine. Needs drones mapped to weapons, which they are not |
+
+**Recommendation: C, then B.** C invents nothing and is the only option where the
+citadel and the port are honestly the same system — which is the claim
+`WorldDefenseStats`' own doc comment already makes. B is the fallback if C's
+drone-to-weapon mapping turns out to be a stretch.
+
+The moment either lands, the goal is: a new `NpcGoalType`, a `_createInvadeWorld`
+alongside `_createRaidPortGoal`, and an executor that commits the plan and
+transfers ownership. The valuation, the gate and the dry run are already written
+and guarded.
+
+## XI.6 What this changes about the economy, and it is not small
+
+With staffing and selling live, **every NPC colony is now a real faucet**, and
+the measurements in §X.4 apply:
+
+- One fully-staffed level-1 **Ocean** world turns out **~6.2M credits/day** of
+  goods — more than the *entire galaxy's* combined port treasury (455M, measured)
+  in a single day.
+- `maxColoniesPerFaction = 4` bounds how fast a faction compounds, and
+  `seedFractionOfMax = 0.15` bounds how big any one colony starts. Both are
+  blunt and legible on purpose.
+- **But a cap on holdings is not a cap on throughput.** Four mature colonies
+  exporting every 240 ticks is 24.8M credits/day per faction, and the galaxy's
+  measured absorption is ~22.97M units/day of *goods* across 260 ports. **NPC
+  colonies will out-produce the market.**
+
+That is the absorption overshoot from `planets.md` arriving in a new place, and
+it is a balance task, not a bug: the sink (port demand, `port_growth_on_unowned`
+in §Part IX step 3) has to be sized before NPC colonisation is switched on in a
+galaxy the player will meet. **The defaults here are deliberately conservative and
+are expected to be tuned down, not up.**

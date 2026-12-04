@@ -7,6 +7,7 @@ import 'package:cosmic_trader/data/models/avatar_selection.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/faction_standing.dart';
 import 'package:cosmic_trader/data/models/game_settings.dart';
+import 'package:cosmic_trader/data/models/port_trade_route.dart';
 import 'package:cosmic_trader/data/models/ship_templates.dart';
 
 /// Player model with ship stats for gameplay.
@@ -187,6 +188,10 @@ class Player {
   /// [effectiveAvatar] resolves a valid faction default on read.
   final AvatarSelection? avatar;
 
+  // ── Trade Routes ────────────────────────────────────────────
+  /// Saved port-pair trade routes configured from the port screen.
+  final List<PortTradeRoute> tradeRoutes;
+
   Player({
     this.id = '',
     this.username = '',
@@ -242,6 +247,7 @@ class Player {
     this.alignment = 0.0,
     this.recentKills = const [],
     this.avatar,
+    this.tradeRoutes = const [],
   });
 
   /// Records a kill for bounty claims (newest first, capped at 50).
@@ -425,6 +431,7 @@ class Player {
     double? alignment,
     List<String>? recentKills,
     AvatarSelection? avatar,
+    List<PortTradeRoute>? tradeRoutes,
   }) {
     return Player(
       id: id ?? this.id,
@@ -492,6 +499,7 @@ class Player {
       // fine, because "reset" is expressed as an explicit faction default
       // rather than as an absent value.
       avatar: avatar ?? this.avatar,
+      tradeRoutes: tradeRoutes ?? this.tradeRoutes,
     );
   }
 
@@ -551,6 +559,7 @@ class Player {
       'alignment': alignment,
       'recentKills': recentKills,
       'avatar': avatar?.toJson(),
+      'tradeRoutes': tradeRoutes.map((r) => r.toJson()).toList(),
     };
   }
 
@@ -668,6 +677,11 @@ class Player {
               fallbackFaction: faction,
             )
           : null,
+      tradeRoutes: (json['tradeRoutes'] as List?)
+              ?.map((e) =>
+                  PortTradeRoute.fromJson((e as Map).cast<String, dynamic>()))
+              .toList() ??
+          const [],
     );
   }
 

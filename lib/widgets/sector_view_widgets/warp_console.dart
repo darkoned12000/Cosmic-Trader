@@ -1,3 +1,4 @@
+import 'package:cosmic_trader/core/number_format.dart';
 import 'package:flutter/material.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/player.dart';
@@ -576,10 +577,35 @@ class _WarpConsoleState extends State<WarpConsole> {
                       // emporium is identifiable and not just purple. Scoped to
                       // its own content rather than `find.byType(Tooltip)`,
                       // which throws the moment a second one exists.
-                      tooltip: !hasPort
+                      //
+                      // **It also carries the deployed drones**, and that is the one
+                      // piece of information a pilot most wants *before* warping:
+                      // whether the sector they are about to enter is held, by
+                      // whom, and at what price. The chip stays a bare number --
+                      // `test/warp_chip_emporium_test.dart` pins that an avatar
+                      // or an icon in here is wrong, because these are dense
+                      // numeric targets -- so the tooltip is the only channel that
+                      // costs no layout at all.
+                      //
+                      // Built from the parts rather than gated on any one of them,
+                      // because `hasPort` alone would hide the screen on every
+                      // portless neighbour -- which is most of them.
+                      tooltip: (!hasPort && !s.hasDroneScreen)
                           ? null
-                          : '${s.name} — ${s.port?.name ?? 'Port'}'
-                              '${emporium ? ' (hardware emporium)' : ''}',
+                          : [
+                              s.name,
+                              if (hasPort)
+                                '${s.port?.name ?? 'Port'}'
+                                    '${emporium ? ' (hardware emporium)' : ''}',
+                              if (s.hasDroneScreen) ...[
+                                'DEPLOYED DRONES: ${compact(s.sectorDrones)} '
+                                    '${s.sectorDroneOwner?.displayName ?? ''} '
+                                    '(${s.droneStance.name}'
+                                    '${s.droneTollCredits > 0 ? ', '
+                                        '${compact(s.droneTollCredits)} cr '
+                                        'toll' : ''})',
+                              ],
+                            ].join(' — '),
                       selected: isHighlighted,
                       onSelected: (v) {
                         if (!_isWarping) _executeWarp(s.id);

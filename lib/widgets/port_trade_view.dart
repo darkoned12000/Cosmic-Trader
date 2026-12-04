@@ -9,6 +9,7 @@ import 'package:cosmic_trader/core/ui_scale.dart';
 import 'package:cosmic_trader/data/models/commodity.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
+import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/services/economy_metrics.dart';
 import 'package:cosmic_trader/screens/port_management_screen.dart';
 import 'package:cosmic_trader/services/audio_service.dart';
@@ -16,6 +17,7 @@ import 'package:cosmic_trader/widgets/lottery_widget.dart';
 import 'package:cosmic_trader/widgets/hold_button.dart';
 import 'package:cosmic_trader/widgets/shared/data_table_shell.dart';
 import 'package:cosmic_trader/widgets/shared/hud_pill.dart';
+import 'package:cosmic_trader/widgets/trade_route_widget.dart';
 
 /// Compact, HUD-styled trade view. Same trading logic as before -- only the
 /// layout changed: single-row header, one stat strip, and the three
@@ -42,6 +44,11 @@ class PortTradeView extends StatelessWidget {
   final int tradeAmount;
   final ValueChanged<int> onTradeAmountChanged;
 
+  /// Trade route setup/execution (optional; requires sector context).
+  final int? currentSectorId;
+  final List<Sector> allSectors;
+  final void Function(TradeRouteConfig config)? onExecuteTradeRoute;
+
   /// Sentinel for the MAX step. Negative so it cannot collide with a real size.
   static const int maxTradeAmount = -1;
   static const List<int> tradeAmountSteps = [1, 10, 100, 1000, maxTradeAmount];
@@ -63,6 +70,9 @@ class PortTradeView extends StatelessWidget {
     required this.maxHackAttempts,
     this.hackBannedUntilTick,
     this.onBanExpired,
+    this.currentSectorId,
+    this.allSectors = const [],
+    this.onExecuteTradeRoute,
   });
 
   static List<String> get _commodities => CommodityRegistry.names;
@@ -302,13 +312,39 @@ class PortTradeView extends StatelessWidget {
           SizedBox(height: UiScale.spacing(10)),
           _statsStrip(cs, mono),
           SizedBox(height: UiScale.spacing(20)),
-          _sectionLabel(cs, 'TRADE'),
+          _sectionLabel(
+            cs,
+            'TRADE',
+            icon: Icons.swap_vert_rounded,
+            accent: Colors.green.shade400,
+          ),
           SizedBox(height: UiScale.spacing(6)),
           _amountSelector(cs),
           SizedBox(height: UiScale.spacing(8)),
           _tradeTable(cs, mono),
           SizedBox(height: UiScale.spacing(24)),
-          _sectionLabel(cs, 'EXTRAS'),
+          _sectionLabel(
+            cs,
+            'TRADE ROUTE',
+            icon: Icons.route_rounded,
+            accent: Colors.cyan.shade400,
+          ),
+          SizedBox(height: UiScale.spacing(6)),
+          TradeRouteWidget(
+            currentPort: port,
+            currentSectorId: currentSectorId ?? player.currentSectorId,
+            player: player,
+            onPlayerUpdate: onPlayerUpdate,
+            allSectors: allSectors,
+            onExecute: onExecuteTradeRoute,
+          ),
+          SizedBox(height: UiScale.spacing(24)),
+          _sectionLabel(
+            cs,
+            'EXTRAS',
+            icon: Icons.extension_rounded,
+            accent: Colors.amber.shade400,
+          ),
           SizedBox(height: UiScale.spacing(6)),
           LotteryWidget(player: player, onPlayerUpdate: onPlayerUpdate),
           SizedBox(height: UiScale.spacing(8)),
@@ -395,14 +431,36 @@ class PortTradeView extends StatelessWidget {
     );
   }
 
-  Widget _sectionLabel(ColorScheme cs, String text) {
-    return Text(
-      text,
-      style: TextStyle(
-        fontSize: 12,
-        fontWeight: FontWeight.w600,
-        letterSpacing: 1,
-        color: cs.onSurface.withValues(alpha: 0.5),
+  Widget _sectionLabel(
+    ColorScheme cs,
+    String text, {
+    required IconData icon,
+    required Color accent,
+  }) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: accent.withValues(alpha: 0.08),
+        borderRadius: BorderRadius.circular(8),
+        border: Border(
+          left: BorderSide(color: accent.withValues(alpha: 0.85), width: 3),
+        ),
+      ),
+      child: Row(
+        children: [
+          Icon(icon, size: 14, color: accent.withValues(alpha: 0.9)),
+          const SizedBox(width: 8),
+          Text(
+            text,
+            style: TextStyle(
+              fontSize: 12,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 1.1,
+              color: accent.withValues(alpha: 0.95),
+            ),
+          ),
+        ],
       ),
     );
   }

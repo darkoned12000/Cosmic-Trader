@@ -5,14 +5,25 @@ import 'package:cosmic_trader/data/models/planet.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 
 /// Represents a sector in the game universe.
-/// How a sector's drone screen engages.
+/// How a sector's deployed drones engages.
 ///
-/// **Both stances are reactive.** Offensive means "fire on entry", not "hunt the
-/// sector": nothing about a screen should turn a colony into an aggressor, and the
-/// default is defensive for exactly that reason.
+/// **Every stance is reactive.** Offensive means "fire on entry", not "hunt the
+/// sector": nothing about a screen should turn a colony into an aggressor.
+///
+/// There is deliberately **no "stand down" stance.** An earlier version had a
+/// `none` member meaning "no screen, *or* drones told to hold fire", which made
+/// two unrelated facts share one field -- whether a screen *exists* and what it
+/// *does* -- so every reader had to check the drone count to know which was meant.
+/// [hasDroneScreen] already answers the first question on its own, and the enum
+/// now says only the second.
 enum DroneStance {
-  /// No screen, or drones present but told to hold fire.
-  none,
+  /// **A toll.** Non-allies pass through freely if they pay, and it is their call
+  /// whether paying is cheaper than fighting.
+  ///
+  /// The default. A screen nobody can afford to fight and everybody can afford to
+  /// pay turns a sector into a toll booth, which is a use for fighters that costs
+  /// the owner nothing to hold.
+  toll,
 
   /// Will not let a non-ally occupy the sector. Fight it or leave.
   defensive,
@@ -61,6 +72,83 @@ class Sector {
   /// Two independent facts -- drones with no owner, or an owner with none -- would
   /// otherwise render as a threat that is not there.
   bool get hasDroneScreen => sectorDrones > 0 && sectorDroneOwner != null;
+
+  /// Whether anything a painter draws about this sector's deployed drones differs
+  /// from [other].
+  ///
+  /// **Extracted so it can be tested, because the thing it guards cannot be.**
+  /// The tactical map's `shouldRepaint` lives on a private `_TacticalMapPainter`
+  /// that no test can construct, so a guard written against the painter's own
+  /// comparison is impossible and a source scan of a multi-line boolean is a
+  /// formatting trap. Putting the rule on the model makes it a pure function that
+  /// both the painter and the test call.
+  ///
+  /// **This exists because `shouldRepaint` was blind to deployments.**
+  /// `_applyScreen` mutates `sectorDrones` *in place* on the shared graph, so a
+  /// painter's old and new delegate hold **the same `Sector` object** -- every
+  /// `old.x != new.x` comparison is comparing an int to itself and is structurally
+  /// incapable of noticing a change. With FX on, the starfield repaints every
+  /// frame and hides it. With **FX off**, a pilot deployed a screen and saw no
+  /// marker until they warped away and came back.
+  ///
+  /// Note what is *not* here: [droneStance]. It is not drawn on the map, so a
+  /// stance change needs no repaint, and including it would repaint on every
+  /// toggle for nothing. The owner is included because a colour change is a
+  /// repaint, and an ownership change always arrives with a count change anyway.
+  bool droneScreenDiffersFrom(Sector other) =>
+      hasDroneScreen != other.hasDroneScreen ||
+      sectorDrones != other.sectorDrones ||
+      sectorDroneOwner != other.sectorDroneOwner;
+
+  /// Credits a non-ally pays to pass a [DroneStance.toll] screen unharmed.
+  ///
+  /// **Five credits per ten drones — half a credit each.** A flat per-drone rate
+  /// is what makes the toll legible: the number on the dialog is the number the
+  /// payer is quoted, with no bracket to look up. And it is *derived*, never
+  /// stored, so it cannot disagree with the drone count it is a function of.
+  ///
+  /// Zero for any other stance, and **zero for no screen at all** — an absent
+  /// toll is not a free toll nobody is offering, it is nothing to pay. That
+  /// distinction matters because this is the number a would-be transwarp cost
+  /// will be built on: quoting a toll for an empty sector would be inventing a
+  /// price for passing through open space.
+  int get droneTollCredits {
+    if (!hasDroneScreen || droneStance != DroneStance.toll) return 0;
+    // **Rounded once, on the total.** Half a credit per drone is exact in binary
+    // floating point (0.5 is a power of two), and rounding per drone instead
+    // would drift across a screen of ten thousand -- which is exactly the
+    // formatter trap the Resources card already hit.
+    return (tollCreditsPerDrone * sectorDrones).round();
+  }
+
+  /// Tolls NPCs have paid to pass this sector's screen, awaiting collection.
+  ///
+  /// **The toll loop's second half.** The encounter deducts from the payer, but
+  /// the tick never saves players -- `players` there is a start-of-pass snapshot,
+  /// and writing one back would discard screen-side updates made since. So the
+  /// money cannot go straight to the owner: it accrues here, on the sector the
+  /// tick *does* own and save, and the owner collects it from the Sector Actions
+  /// dialog. Same shape as a port's revenue waiting for its owner, and for the
+  /// same reason -- the alternative is credits that vanish between the payer and
+  /// the payee with nothing on screen saying why.
+  ///
+  /// Only ever grows via toll payment and shrinks via collection. A screen that
+  /// is stood down keeps its uncollected revenue: the money was earned, and
+  /// clearing it would bill the owner for recalling their own drones.
+  int tollRevenue;
+
+  /// Credits charged per drone in a toll screen: **half a credit each**, so five
+  /// credits per ten drones.
+  ///
+  /// Doubled and kept as an integer to avoid a fractional constant in the middle
+  /// of a save-bearing calculation: `creditsPerTollDrone = 1` every *two* drones.
+  static const int creditsPerTollDrone = 1;
+  static const int dronesPerTollCharge = 2;
+
+  /// The rate as a ratio of the two constants above, for readability at the call
+  /// site and for the one place that needs a plain number.
+  static const double tollCreditsPerDrone =
+      creditsPerTollDrone / dronesPerTollCharge;
 
   bool hasBeacon;
   String? beaconOwner;
@@ -139,7 +227,8 @@ class Sector {
     this.navHaz = false,
     this.sectorDrones = 0,
     this.sectorDroneOwner,
-    this.droneStance = DroneStance.none,
+    this.tollRevenue = 0,
+    this.droneStance = DroneStance.toll,
     this.hasBeacon = false,
     this.beaconOwner,
     this.beaconText,
@@ -166,6 +255,7 @@ class Sector {
       'navHaz': navHaz,
       'hasBeacon': hasBeacon,
       'sectorDrones': sectorDrones,
+      'tollRevenue': tollRevenue,
       'sectorDroneOwner': sectorDroneOwner?.name,
       'droneStance': droneStance.name,
       'beaconOwner': beaconOwner,
@@ -200,14 +290,9 @@ class Sector {
       // corrupt screen, and reading these as anything else would put a phantom
       // threat on the map for every old universe.
       sectorDrones: json['sectorDrones'] as int? ?? 0,
+      tollRevenue: (json['tollRevenue'] as num?)?.toInt() ?? 0,
       sectorDroneOwner: _factionOrNull(json['sectorDroneOwner'] as String?),
-      droneStance: DroneStance.values.firstWhere(
-        (e) => e.name == json['droneStance'],
-        // A save naming a stance this build does not have degrades to holding
-        // fire, which is the safe direction: an unknown engagement rule should
-        // never silently become an offensive one.
-        orElse: () => DroneStance.none,
-      ),
+      droneStance: _stanceFromJson(json['droneStance'] as String?),
       beaconOwner: json['beaconOwner'] as String?,
       beaconText: json['beaconText'] as String?,
       port: json['port'] != null
@@ -457,4 +542,27 @@ FactionClass? _factionOrNull(String? name) {
     if (f.name == name) return f;
   }
   return null;
+}
+
+/// Reads a persisted [DroneStance], degrading anything unrecognised to
+/// [DroneStance.toll].
+///
+/// **Two cases land here, and they are not the same case.**
+///
+/// A save naming a stance this build does not have — a downgrade, or a corrupt
+/// value — degrades to a toll, which is the safe direction: an unknown
+/// engagement rule must never silently become an *offensive* one, because that
+/// turns a pilot's drones loose on anyone who warps in.
+///
+/// A save naming the **removed `none`** is a forward migration, not corruption.
+/// `none` used to mean two things at once — "no screen" and "drones told to hold
+/// fire" — and the second half is a toll screen with a name nobody could say out
+/// loud. Reading it as [DroneStance.toll] is therefore a *translation* of the old
+/// meaning, and every drone count round-trips unchanged.
+DroneStance _stanceFromJson(String? name) {
+  if (name == 'none') return DroneStance.toll;
+  return DroneStance.values.firstWhere(
+    (e) => e.name == name,
+    orElse: () => DroneStance.toll,
+  );
 }

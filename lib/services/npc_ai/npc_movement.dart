@@ -235,7 +235,13 @@ NpcShip _move(
     );
     // C2c avoidance: bend transit around feared sectors when the bend
     // actually changes the next hop (no log spam for identical routes).
-    final fear = NpcAiService.fearedSectors(npc, allNpcs);
+    // Blocked screens ride the same bend: a sector whose drones turned this
+    // pilot away inside the cooldown is avoided exactly like a feared one.
+    // `findPathAvoiding` never avoids the endpoints, so a goal *inside* a
+    // screened sector still terminates there — avoidance bends transit, and
+    // the encounter at the door is still the encounter's to resolve.
+    final fear = NpcAiService.fearedSectors(npc, allNpcs).toSet()
+      ..addAll(npc.memory.coolingScreens());
     if (fear.isNotEmpty) {
       final bent = PathfindingService.findPathAvoiding(
         sectors,
@@ -259,26 +265,133 @@ NpcShip _move(
     }
     if (path != null && path.length > 1) {
       final next = path[1];
-      _logHop(
-          npc,
-          '${steering.type.name}: Sector '
-          '${npc.currentSectorId} → Sector $next');
-      return npc.spendEnergy(cost).copyWith(
-            currentSectorId: next,
-          );
+      return _commitHop(
+        npc,
+        sectors,
+        fromSectorId: npc.currentSectorId,
+        nextSectorId: next,
+        cost: cost,
+        detail:
+            '${steering.type.name}: Sector ${npc.currentSectorId} → Sector $next',
+      );
     }
   }
 
-  // No goal or unreachable target — wander randomly
+  // No goal or unreachable target — wander randomly.
+  //
+  // Cooling screens are filtered out of the wander pool, so a drifting pilot
+  // does not blunder back into the screen that just turned them away while its
+  // memory is fresh. Falls back to the full list when every way out is
+  // cooling — a pilot with nowhere else to go still goes somewhere.
   final current = NpcAiService._findSector(sectors, npc.currentSectorId);
   if (current == null || current.warpRoutes.isEmpty) return npc;
 
-  final next =
-      current.warpRoutes[NpcAiService._rng.nextInt(current.warpRoutes.length)];
-  _logHop(npc, 'Wander: Sector ${npc.currentSectorId} → Sector $next');
-  return npc.spendEnergy(cost).copyWith(
-        currentSectorId: next,
-      );
+  final cooling = npc.memory.coolingScreens();
+  final open = current.warpRoutes.where((w) => !cooling.contains(w)).toList();
+  final pool = open.isEmpty ? current.warpRoutes : open;
+  final next = pool[NpcAiService._rng.nextInt(pool.length)];
+  return _commitHop(
+    npc,
+    sectors,
+    fromSectorId: npc.currentSectorId,
+    nextSectorId: next,
+    cost: cost,
+    detail: 'Wander: Sector ${npc.currentSectorId} → Sector $next',
+  );
+}
+
+/// Commits one hop, running the destination's deployed drones first.
+///
+/// **Every warp in the game routes through here** — goal-driven and wander
+/// alike — so a screen cannot be sidestepped by taking a different kind of
+/// trip. The encounter resolves *before* the sector changes: a retreat is
+/// implemented as not entering, so "retreat to the sector they came from"
+/// costs one warp's energy and writes one log line rather than moving in and
+/// moving straight back out again.
+///
+/// Energy is spent whether the pilot enters or turns back. Probing a screen
+/// is not free reconnaissance — and it bounds the retry loop even without the
+/// block memory: a pilot that keeps testing a screen runs dry and goes to
+/// refuel instead.
+NpcShip _commitHop(
+  NpcShip npc,
+  List<Sector> sectors, {
+  required int fromSectorId,
+  required int nextSectorId,
+  required int cost,
+  required String detail,
+}) {
+  final dest = NpcAiService._findSector(sectors, nextSectorId);
+
+  // No screen, or their own — an ordinary warp.
+  if (dest == null ||
+      !dest.hasDroneScreen ||
+      dest.sectorDroneOwner == npc.faction) {
+    _logHop(npc, detail);
+    return npc.spendEnergy(cost).copyWith(
+          currentSectorId: nextSectorId,
+        );
+  }
+
+  final encounter = SectorScreenEncounter.resolve(
+    npc: npc,
+    sector: dest,
+    fromSectorId: fromSectorId,
+  );
+
+  // The sector is the tick's to mutate: drone counts, ownership, and toll
+  // revenue all live on it, and the tick saves the whole universe
+  // unconditionally at the end of the pass.
+  dest.sectorDrones = encounter.sectorDronesRemaining;
+  dest.sectorDroneOwner = encounter.sectorOwnerRemaining;
+  dest.tollRevenue += encounter.tollPaid;
+
+  var updated = encounter.npc.spendEnergy(cost);
+
+  if (encounter.entered) {
+    updated = updated.copyWith(currentSectorId: nextSectorId);
+    _logHop(updated, detail);
+  }
+  // A retreat spends the warp and goes nowhere. The memory (written by the
+  // encounter) is what stops next tick marching straight back in.
+
+  _logEncounter(updated, encounter);
+  return updated;
+}
+
+/// Writes the encounter to both feeds.
+///
+/// The world feed always hears it. The player's action log hears it only from
+/// earshot — the same 2-hop proximity every NPC line is gated on — and a
+/// retreat is heard from *either* end, because the pilot turned back at the
+/// border and either sector is close enough to watch it happen.
+void _logEncounter(NpcShip npc, ScreenEncounter encounter) {
+  if (encounter.logLine.isEmpty) return;
+  switch (encounter.outcome) {
+    case ScreenEncounterOutcome.allyPassage:
+      return;
+    case ScreenEncounterOutcome.paidToll:
+      GameEventLog.global.trade(encounter.logLine);
+    case ScreenEncounterOutcome.foughtThrough:
+    case ScreenEncounterOutcome.repelled:
+      GameEventLog.global.combat(encounter.logLine);
+    case ScreenEncounterOutcome.turnedAway:
+      GameEventLog.global.movement(encounter.logLine);
+  }
+
+  if (!NpcAiService.isNearPlayer(npc.currentSectorId)) return;
+  final log = ActionLogProvider.global;
+  switch (encounter.outcome) {
+    case ScreenEncounterOutcome.allyPassage:
+      return;
+    case ScreenEncounterOutcome.paidToll:
+      log.trade(encounter.logLine);
+    case ScreenEncounterOutcome.foughtThrough:
+    case ScreenEncounterOutcome.repelled:
+      log.combat(encounter.logLine);
+    case ScreenEncounterOutcome.turnedAway:
+      log.movement(encounter.logLine);
+  }
 }
 
 /// One line of per-ship movement, for the world feed.

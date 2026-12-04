@@ -82,9 +82,16 @@ magnitude. Corrected below, with the audit that produced it in the next section.
 
 - **Levelling grants, the level-scaled cap, and the build timer all landed** —
   see *Citadel levels* and Code Audit #1/#2. This entry was stale.
-- **Invasion combat**: not started. The Attack button writes a log line. (The
-  Atomic Detonator, below, is now a *second* path to `destroy()` and lands long
-  before invasion.)
+- **Invasion combat**: **built** — `InvasionService.plan` (world shoots first, then
+  the garrison at `defensiveOdds`, then capture-or-repelled), `DroneCombatService`
+  for attrition, and an Attack button that commits it. `citadel-info.md` Part VIII
+  carries the state. What is *not* built is anything that **attacks a world**:
+  there is no NPC goal, so in practice the garrison only ever answers the player.
+  (It *does* fire — `activeGarrison` is read and committed — which an earlier
+  version of this entry got wrong by saying it was "still an allocation"; see
+  `citadel-info.md` Part IX for that correction and the audit behind it. The
+  design for the missing half is Part X.) (The Atomic Detonator, below, is a
+  second path to `destroy()` and predates it.)
 - **Colonists as physical cargo**: not started. They are priced and fuelled like
   a shipment but are still an abstract count with no cargo-hold constraint. This
   is now step 3 of the Economy Redesign and is no longer deferred.
@@ -118,8 +125,20 @@ magnitude. Corrected below, with the audit that produced it in the next section.
   The fourth claim (deposit draining the production remainder) was already
   fixed: `_cap` reads pure `perTickFor`, with the old bug described in its
   own comment and guarded in `planet_production_test.dart`.
-- **NPC colonisation / backup claiming by AI**: not started (the control-gating
-  rules it would need already exist).
+- **NPC colonisation / backup claiming by AI**: **the stewardship half is
+  built**; capture is not. `NpcColonyService` (one tick pass) staffs the tracks
+  of worlds a faction holds, sells their surplus through the **same**
+  `PlanetTradeService.createOrder` the player uses at the same live prices, and
+  banks the proceeds on the world. `PlanetColonyAi` owns the policy — every
+  possible track to the class optimum, a four-colony cap as the economy guard,
+  and a seed figure of 15% of the class ceiling.
+  `PlanetInvasionAi` owns the conquest valuation and is built, tested and
+  **waiting**: nothing spends a world's shield pool in an invasion, so an NPC
+  cannot tell a defended world from an undefended one and shipping capture would
+  strip every player Citadel for 6,000 drones. See `citadel-info.md` §XI for the
+  three shipped links, the blocker and the options. **Backup claiming needs
+  capture first**, so it stays not started — the control-gating rules it would
+  need do all exist.
 
 ---
 
@@ -2700,6 +2719,13 @@ grants (F) are what make the existing screen honest, and neither is large.
   *The Production Triangle*.
 - ~~**Genesis Torpedo + Atomic Detonator**~~ — **DONE**, plus the collision roll
   for over-stacking a sector past its cap.
+- **NPC selling: shipped** — the third link of NPC colonisation, reusing the
+  player's planner. **Balance warning, stated plainly:** a fully-staffed level-1
+  Ocean world turns out ~6.2M credits/day, and four mature colonies per faction
+  exporting every 240 ticks is ~24.8M/day against a measured galaxy absorption of
+  ~22.97M units/day. **NPC colonies will out-produce the market**, so the sink
+  (port growth on unowned ports, above) has to be sized before this is switched on
+  in a galaxy the player will meet.
 - **Buy/sell jobs from the planet screen** — **shipped as T1-T6** (model +
   service, tick advance, port selection, report quantities/distance, gate +
   Transfers UI, `Collect` retired into a free pool sweep). Remaining: T7
@@ -2929,7 +2955,8 @@ truncated to ten entries and a sixteen-run order's early runs are long gone.
   one action (4 and 1), which made the expensive path strictly dominated
 - `lib/screens/planet_screen.dart` — colony card + workforce steppers, the
   `Unload`/`Load` transfers, level-up UI, the **supply-unpaid** warning (not
-  starvation — nothing starves), attack stub
+  starvation — nothing starves), and the **invasion** action, which commits
+  `InvasionService.plan`
 - `lib/services/planet_production_service.dart` — the per-tick colony pass:
   production, the storage floor, construction advance, the **supply bill**, and the
   unpaid-supply tally. Upkeep and starvation are gone (removed per the Economy

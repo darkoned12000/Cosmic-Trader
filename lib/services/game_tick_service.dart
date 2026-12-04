@@ -19,7 +19,9 @@ import 'package:cosmic_trader/services/game_clock.dart';
 import 'package:cosmic_trader/services/npc_ai/banking_ai.dart';
 import 'package:cosmic_trader/services/npc_ai/npc_ai_service.dart';
 import 'package:cosmic_trader/services/repopulation_service.dart';
+import 'package:cosmic_trader/services/sector_screen_deployment.dart';
 import 'package:cosmic_trader/services/planet_production_service.dart';
+import 'package:cosmic_trader/services/npc_colony_service.dart';
 import 'package:cosmic_trader/services/planet_trade_service.dart';
 import 'package:cosmic_trader/data/models/trade_job.dart';
 import 'package:cosmic_trader/services/world_forging.dart';
@@ -388,6 +390,33 @@ class GameTickService {
         }
       });
 
+      // NPC colony stewardship: staff the tracks of worlds a faction holds, sell
+      // their surplus, and bank the proceeds.
+      //
+      // **This is the third link of NPC colonisation**, and without it a capture
+      // is a colony with a population, nobody on any track, no sell orders, and
+      // nobody to collect the money — strictly worse than the rock it replaced.
+      // The first two links (`PlanetColonyAi`'s staffing policy and the
+      // `PlanetTradeService` planner) were built for the player; this is what
+      // makes them reachable by anyone else.
+      //
+      // **No player is written.** The tick loads players and never saves them —
+      // it holds a start-of-pass snapshot — so every effect here lands on a
+      // `Planet`, which the tick owns through the shared universe graph. Money
+      // accrues on the *world* and is banked there; see `NpcColonyService`.
+      DevProfiler.instance.trace('tick_npc_colonies', () {
+        final report = NpcColonyService.process(
+          sectors,
+          tick: GameClock.tick,
+          // The player's own colonies are tended by the player, exactly as
+          // `creditFaction` scopes reputation to the world the player built.
+          excludedFaction: reputationFaction,
+        );
+        if (report.ordersPlaced > 0 || report.seededColonies > 0) {
+          log.system('NPC colonies: $report');
+        }
+      });
+
       // Colony production: the planet screen has always displayed a per-tick
       // rate, and until this existed nothing applied it — the only code that
       // wrote a planet's stores was the credits-based transfer in the screen.
@@ -541,6 +570,46 @@ class GameTickService {
           tick,
           _tickRng,
         );
+      });
+
+      // NPC screens: a faction that has decided it is worth holding a sector
+      // commits drones to the post. Runs *after* repopulation and production,
+      // so a first-tick empire already has its pickets to draw from, and a
+      // homeworld captured last night loses both its yard output and its
+      // teeth — one owner-check governs both.
+      DevProfiler.instance.trace('tick_npc_screens', () {
+        var deployments = 0;
+        for (final f in FactionClass.values) {
+          final fresh = [
+            for (final n in npcs)
+              if (n.faction == f && !n.isDestroyed) n,
+          ];
+          final plan = SectorScreenDeployment.plan(
+            faction: f,
+            sectors: sectors,
+            npcs: fresh,
+          );
+          for (final d in plan) {
+            final i = npcs.indexWhere((n) => n.id == d.owner.id);
+            if (i < 0) continue;
+            d.sector.sectorDrones = d.count;
+            d.sector.sectorDroneOwner = f;
+            d.sector.droneStance = d.stance;
+            npcs[i] = npcs[i].copyWith(drones: npcs[i].drones - d.count);
+            deployments++;
+            if (_isNearPlayer(d.sector.id, closeSectors)) {
+              GameEventLog.global.system(
+                '[Screens] ${f.name} screen deployed in ${d.sector.name} '
+                '(${d.reason}, ${d.stance.name})',
+              );
+            }
+          }
+        }
+        // Filed by faction, not by post: one "screens keep forming" line beats
+        // a flood when three border posts are filled in the same tick.
+        if (deployments > 0) {
+          log.system('$deployments sector screen(s) raised this tick');
+        }
       });
 
       // Combat census (C5): population-over-time for the soak review.

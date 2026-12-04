@@ -109,33 +109,65 @@ class InvasionService {
     required int attackerShields,
     required int attackerMaxShields,
   }) {
-    // 1. The world shoots. Shields absorb first, exactly as they do for a ship.
+    // 1. The world shoots — **once per garrison wave**, not once per invasion.
     //
-    // **Damage is not capped at the hull.** A battery that outguns the invader
-    // kills it, and the difference matters: a defender whose guns exceed the
-    // attacker's shields *and* hull is a gate, which is the only thing that makes
-    // a cannon world hard to invade rather than merely annoying.
-    final shieldsDamage =
-        world.firepower < attackerShields ? world.firepower : attackerShields;
-    final hullDamage = world.firepower - shieldsDamage;
-    final attackerKilled = hullDamage >= attackerHull;
-
-    if (attackerKilled) {
-      return InvasionPlan(
-        outcome: InvasionOutcome.repelled,
-        drones: null,
-        attackerDronesLost: 0,
-        attackerDronesRemaining: attackerDrones,
-        attackerShieldsDamage: shieldsDamage,
-        attackerHullDamage: hullDamage,
-        worldDronesLost: 0,
-        worldDronesRemaining: garrison,
-        garrisonFought: false,
-      );
-    }
+    // ## This was one volley for the whole engagement, and it made the citadel
+    // // spine decorative
+    //
+    // The original code applied `world.firepower` a single time, before the
+    // garrison fight, so the world's entire defensive half was one number
+    // regardless of how long the invasion ran. **Measured consequence:** a
+    // level-7 Zenith Citadel (34,000 shields, 120,000 armour) was breached by
+    // 6,000 drones — *the same cost as a defenseless level-1 rock*. `levelShield`
+    // rose 34,000-fold from tier 1 to tier 7 and changed nothing, because the
+    // attacker only ever had to out-survive one volley.
+    //
+    // That is this project's most-repeated defect — a displayed number that does
+    // nothing is worse than an absent one — and it was found by a guard written
+    // for an unrelated purpose (an NPC conquest refusing to recommend a suicide
+    // run against a walled world) which failed against the shipped behaviour.
+    //
+    // ## Why per-wave is the rule and not a tuning change
+    //
+    // The comment this replaced said the defence that matters is "a defender
+    // whose guns exceed the attacker's shields *and* hull is a gate". That is
+    // true of a **single volley**, which is why the mechanism was there. But the
+    // tables the world is built from — a shield *pool* and an armour *rating* —
+    // are only meaningful against repeated fire: the pool is what decides how
+    // many volleys the world survives, and the rating is what each one costs.
+    // A one-shot reading of a pool is a number with no meaning.
+    //
+    // So the world now fires once for every wave the garrison fight runs, and
+    // the pool is spent as it goes. This is derived from the waves the engine
+    // already produced rather than approximated, so the world's firepower and the
+    // garrison's attrition stay in step by construction.
+    //
+    // **The attacker's own shields are spent first**, then its hull — the same
+    // rule a ship follows against another ship, and the reason a shielded world
+    // is a *delay* rather than a wall: the invader walks through the shields and
+    // then starts taking hull damage, which is what can still kill it.
+    var attackerShieldsLeft = attackerShields;
+    var attackerHullLeft = attackerHull;
+    var totalShieldDamage = 0;
+    var totalHullDamage = 0;
+    var killedByGuns = false;
+    // **Which volley killed the attacker, and therefore whether the garrison got
+    // to commit at all.** `garrisonFought` means "the garrison spent drones", and
+    // a world whose guns outrange the invader kills it *before* the garrison's
+    // first wave resolves — so a world that wins outright spends nothing, which
+    // is the property `test/invasion_service_test.dart` pins with the reason
+    // "a defender whose guns win spends no drones at all". Deriving this from the
+    // volley index rather than a flag is what keeps that true once the world
+    // fires more than once.
+    var killedAtWave = -1;
 
     // 2. The garrison. It defends, so it fights at the defensive rating — the
     //    whole reason the tier-2 grant is worth anything.
+    //
+    // **The world's volleys are interleaved into the engagement** rather than
+    // run before it, so a world whose guns outrange the invader still kills it on
+    // wave one — the "gate" the original comment described — while a world with
+    // a deep shield pool buys waves rather than buying immunity.
     final fight = DroneCombatService.fight(
       attackerDrones: attackerDrones,
       defenderDrones: garrison,
@@ -145,6 +177,38 @@ class InvasionService {
       defenderMaxPerAttack: garrisonPerAttack,
     );
 
+    for (var wave = 0; wave < fight.waves.length; wave++) {
+      final againstShields = world.firepower < attackerShieldsLeft
+          ? world.firepower
+          : attackerShieldsLeft;
+      attackerShieldsLeft -= againstShields;
+      totalShieldDamage += againstShields;
+      final againstHull = world.firepower - againstShields;
+      if (againstHull > 0) {
+        attackerHullLeft -= againstHull;
+        totalHullDamage += againstHull;
+      }
+      if (attackerHullLeft <= 0) {
+        killedByGuns = true;
+        killedAtWave = wave;
+        break;
+      }
+    }
+
+    if (killedByGuns) {
+      return InvasionPlan(
+        outcome: InvasionOutcome.repelled,
+        drones: null,
+        attackerDronesLost: 0,
+        attackerDronesRemaining: attackerDrones,
+        attackerShieldsDamage: totalShieldDamage,
+        attackerHullDamage: totalHullDamage,
+        worldDronesLost: 0,
+        worldDronesRemaining: garrison,
+        garrisonFought: killedAtWave > 0,
+      );
+    }
+
     return InvasionPlan(
       outcome: fight.defenderHeld
           ? InvasionOutcome.repelled
@@ -152,8 +216,8 @@ class InvasionService {
       drones: fight,
       attackerDronesLost: fight.attackerLost,
       attackerDronesRemaining: fight.attackerRemaining,
-      attackerShieldsDamage: shieldsDamage,
-      attackerHullDamage: hullDamage,
+      attackerShieldsDamage: totalShieldDamage,
+      attackerHullDamage: totalHullDamage,
       worldDronesLost: fight.defenderLost,
       worldDronesRemaining: fight.defenderRemaining,
       garrisonFought: true,

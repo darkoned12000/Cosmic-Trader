@@ -1,288 +1,476 @@
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
-import 'package:cosmic_trader/widgets/sector_view_widgets/sector_screen_panel.dart';
 import 'package:cosmic_trader/widgets/shared/panel_card.dart';
+import 'package:cosmic_trader/widgets/sector_view_widgets/sector_screen_panel.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 
-/// The drone screen deployment control.
+/// The drone deployment panel: the count control and the three stances.
 ///
-/// Two things here are guards against dishonesty rather than against crashes:
-/// the disabled states, and the note that says the screen is not in combat yet.
-/// Both were earned. The Attack button shipped three times as a live control that
-/// logged an attack and did nothing, and a panel that quietly dropped its caveat
-/// once combat landed half-way would be the same defect wearing better manners.
+/// **The count control was a `+`/`-` pair and is now a slider plus a text box.**
+/// Every guard here that used to read `find.byIcon(Icons.add)` therefore had to
+/// be rewritten, and that is the point worth recording: a mechanical-looking
+/// change to a control is a change to every test that drove it, and a test suite
+/// that keeps passing after one is testing something other than the control.
 void main() {
-  Player pilot(
-          {int drones = 1000, FactionClass faction = FactionClass.trader}) =>
-      Player(
+  final deployments = <int>[];
+  final recalls = <int>[];
+  final stances = <DroneStance>[];
+
+  Player pilot({int drones = 5000}) => Player(
         name: 'Tester',
-        currentSectorId: 7,
+        currentSectorId: 1,
         hull: 100,
         maxHull: 100,
         shields: 50,
         maxShields: 50,
         cargoUsed: 0,
-        maxCargo: 10,
-        cargoSize: 10,
-        credits: 0,
+        maxCargo: 100,
+        cargoSize: 5,
+        credits: 1000,
         researchPoints: 0,
         drones: drones,
         maxDrones: 20000,
+        faction: FactionClass.trader,
       );
 
   Sector sector({
     int deployed = 0,
     FactionClass? owner,
-    DroneStance stance = DroneStance.none,
+    DroneStance stance = DroneStance.toll,
   }) =>
       Sector(
-        id: 7,
+        id: 1,
         name: 'Kronos Reach',
-        x: 0,
-        y: 0,
-        warpRoutes: const [],
-      )
-        ..sectorDrones = deployed
-        ..sectorDroneOwner = owner
-        ..droneStance = stance;
+        x: 100,
+        y: 50,
+        warpRoutes: const [2],
+        sectorDrones: deployed,
+        sectorDroneOwner: owner,
+        droneStance: stance,
+      );
 
-  Future<void> pump(
+  Future<void> pumpPanel(
     WidgetTester tester, {
     required Sector sector,
-    required Player player,
-    ValueChanged<int>? onDeploy,
-    ValueChanged<int>? onRecall,
-    ValueChanged<DroneStance>? onStance,
+    Player? player,
     bool framed = false,
+    bool withHandlers = true,
   }) async {
-    tester.view.physicalSize = const Size(1000, 2000);
-    tester.view.devicePixelRatio = 1.0;
-    addTearDown(tester.view.reset);
+    deployments.clear();
+    recalls.clear();
+    stances.clear();
+
     await tester.pumpWidget(MaterialApp(
       theme: ThemeData.dark(useMaterial3: true),
       home: Scaffold(
         body: SingleChildScrollView(
           child: SectorScreenPanel(
             sector: sector,
-            player: player,
-            onDeploy: onDeploy,
-            onRecall: onRecall,
-            onStanceChange: onStance,
+            player: player ?? pilot(),
+            onDeploy: withHandlers ? deployments.add : null,
+            onRecall: withHandlers ? recalls.add : null,
+            onStanceChange: withHandlers ? stances.add : null,
             framed: framed,
           ),
         ),
       ),
     ));
-    await tester.pumpAndSettle();
+    await tester.pump();
   }
 
-  group('the control that sets a screen', () {
-    testWidgets('plus leaves drones and minus recalls them, reporting sizes',
+  TextField countField(WidgetTester tester) =>
+      tester.widget<TextField>(find.byKey(const Key('deploy-drone-count')));
+
+  group('the count control', () {
+    testWidgets('shows what is deployed and what is aboard', (tester) async {
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 2000, owner: FactionClass.trader),
+      );
+
+      expect(find.textContaining('In sector: 2.0K'), findsOneWidget);
+      expect(find.textContaining('Aboard: 5.0K'), findsOneWidget);
+    });
+
+    testWidgets('a typed count is deployed as a SIZE, not a delta',
         (tester) async {
-      final deployed = <int>[];
-      final recalled = <int>[];
-      final s = sector();
-      final p = pilot(drones: 1000);
+      // **The contract the old stepper had and this one must keep.** Every
+      // caller asks for the total it wants, because the screen clamps against
+      // what is already there. A control that emitted a delta would need the
+      // screen to add it, and the two would then be able to disagree about what
+      // "deployed" means.
+      await pumpPanel(tester, sector: sector());
 
-      await pump(tester,
-          sector: s, player: p, onDeploy: deployed.add, onRecall: recalled.add);
+      await tester.enterText(
+          find.byKey(const Key('deploy-drone-count')), '1500');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
 
-      final step = SectorScreenPanel.step(available: 1000);
-      expect(step, greaterThan(0), reason: 'precondition: a usable step');
+      expect(deployments, [1500],
+          reason: 'typing a count is asking for that many drones here');
+      expect(recalls, isEmpty);
+    });
 
-      await tester.tap(find.byIcon(Icons.add));
+    testWidgets('a typed count below what is deployed recalls to it',
+        (tester) async {
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 2000, owner: FactionClass.trader),
+      );
+
+      await tester.enterText(
+          find.byKey(const Key('deploy-drone-count')), '500');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+
+      expect(recalls, [500]);
+      expect(deployments, isEmpty,
+          reason: 'lowering the number is a recall, not a deploy of negative '
+              'drones');
+    });
+
+    testWidgets('a count above what you hold is clamped, not refused',
+        (tester) async {
+      // **Gate on "is this possible at all", not on the current amount.** Asking
+      // for more drones than you have is a request the screen trims, and the
+      // button that can trim it should not also be refusing it -- that is the
+      // overrunning-stepper defect.
+      await pumpPanel(tester, sector: sector(), player: pilot(drones: 300));
+
+      await tester.enterText(
+          find.byKey(const Key('deploy-drone-count')), '9999');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+
+      expect(deployments, [300],
+          reason:
+              'clamped to drones aboard, which is all the pilot could field');
+    });
+
+    testWidgets('a negative or empty count does not deploy a negative screen',
+        (tester) async {
+      await pumpPanel(tester, sector: sector());
+
+      // Digits-only input formatting means a minus cannot even be typed, so the
+      // reachable bad input is the empty string.
+      await tester.enterText(find.byKey(const Key('deploy-drone-count')), '');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+
+      expect(deployments, isEmpty,
+          reason: 'an empty field is not a request for zero drones -- zero is '
+              'what "Recall all" is for, and conflating them would stand a '
+              'screen down on a stray backspace');
+      expect(recalls, isEmpty, reason: 'and it is not a recall to zero either');
+      expect(countField(tester).controller?.text, '0',
+          reason:
+              'the field is restored to the committed value rather than left '
+              'blank, because a field that reverts silently reads as ignored');
+    });
+
+    testWidgets('only digits can be typed', (tester) async {
+      await pumpPanel(tester, sector: sector());
+
+      await tester.enterText(
+          find.byKey(const Key('deploy-drone-count')), '12a');
+      await tester.pump();
+
+      expect(countField(tester).controller?.text, '12',
+          reason: 'the formatter rejects the letters, so "12abc" cannot reach '
+              'an int.tryParse that would silently do nothing');
+    });
+
+    testWidgets('clearing the field does not stand a live screen down',
+        (tester) async {
+      // **This is the case the guard above cannot see, and finding that out took
+      // a fault injection.** The empty-field test starts from an *empty* sector,
+      // where "recall to zero" and "do nothing" are the same event -- so a panel
+      // that treated a blank field as zero passed it. The defect is only visible
+      // against a screen that is actually up, which is the only situation where
+      // clearing the box could cost a pilot their garrison.
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 2000, owner: FactionClass.trader),
+      );
+
+      await tester.enterText(find.byKey(const Key('deploy-drone-count')), '');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+
+      expect(recalls, isEmpty,
+          reason:
+              'a blank field is not a request for zero drones. Zero is what '
+              '"Recall all" is for, and a stray backspace must not disarm a '
+              'sector the pilot still wants.');
+      expect(countField(tester).controller?.text, '2000',
+          reason: 'the field snaps back to what is actually deployed');
+    });
+
+    testWidgets('dragging the slider sets a draft and commits on release',
+        (tester) async {
+      await pumpPanel(tester, sector: sector());
+
+      final slider = find.byKey(const Key('deploy-drone-slider'));
+      await tester.drag(slider, const Offset(100, 0));
+      await tester.pump();
+
+      expect(find.textContaining('In sector:'), findsOneWidget,
+          reason:
+              'the draft is visible immediately -- a slider that only moves '
+              'on release feels broken while it is being dragged');
+
       await tester.pumpAndSettle();
-      expect(deployed, [step],
-          reason: 'reports a SIZE, not a delta, so the screen owns the bounds');
-
-      await tester.tap(find.byIcon(Icons.remove));
-      await tester.pumpAndSettle();
-      expect(recalled, isEmpty,
-          reason: 'nothing is deployed yet, so minus must be dead -- and a tap '
-              'on a disabled button does nothing, so this cannot tell a dead '
-              'button from a clamped no-op');
+      expect(deployments, hasLength(1),
+          reason: 'exactly one write per drag; committing per frame would fill '
+              'the action log with one line per pixel of travel');
     });
 
-    testWidgets('both buttons read as live only when they would do something',
+    testWidgets('typing and dragging are two views of ONE number',
         (tester) async {
-      // **Read the control, not the outcome.** Every assertion here is on
-      // `onPressed`, because a tap on a disabled button silently does nothing and
-      // "the count did not change" is satisfied by a live control quietly clamping.
-      await pump(tester,
-          sector: sector(deployed: 0, owner: FactionClass.trader),
-          player: pilot(drones: 0),
-          onDeploy: (_) {},
-          onRecall: (_) {});
+      // The panel keeps a single draft. If the text box and the slider each had
+      // their own value they would drift the moment a pilot typed a number the
+      // slider had no position for.
+      await pumpPanel(tester, sector: sector());
 
-      IconButton button(IconData icon) =>
-          tester.widget<IconButton>(find.widgetWithIcon(IconButton, icon));
+      await tester.enterText(
+          find.byKey(const Key('deploy-drone-count')), '2500');
+      await tester.pump();
 
-      expect(button(Icons.add).onPressed, isNull,
-          reason: 'no drones aboard to leave here');
-      expect(button(Icons.remove).onPressed, isNull,
-          reason: 'nothing deployed to recall');
-      expect(button(Icons.add).tooltip, isNotNull,
-          reason: 'and each says which, since the playtest report for these '
-              'controls was "nothing happens"');
-
-      // Now with something aboard and something deployed: both live.
-      await pump(tester,
-          sector: sector(deployed: 500, owner: FactionClass.trader),
-          player: pilot(drones: 500),
-          onDeploy: (_) {},
-          onRecall: (_) {});
-      expect(button(Icons.add).onPressed, isNotNull);
-      expect(button(Icons.remove).onPressed, isNotNull);
+      expect(countField(tester).controller?.text, '2500');
+      expect(find.textContaining('In sector: 2.5K'), findsOneWidget,
+          reason:
+              'the readout follows the field WHILE it has focus. Leaving it '
+              'on the committed value puts "In sector: 0" next to a field '
+              'reading 2500, which is the two-copies drift this control exists to '
+              'remove -- and a test that only ever checked the field after '
+              'committing could not tell the two designs apart.');
     });
 
-    testWidgets('the step scales, so a large screen is reachable',
+    testWidgets('Recall all stands the screen down in one press',
         (tester) async {
-      expect(SectorScreenPanel.step(available: 8), 1,
-          reason: 'never zero, or the buttons are dead on a small escort');
-      expect(SectorScreenPanel.step(available: 75000), 7500);
-      expect(75000 ~/ SectorScreenPanel.step(available: 75000), 10,
-          reason: 'ten taps commits everything, whatever the size');
+      // A slider is for setting a number, and "take them all back" is an action.
+      // Dragging to zero is the value a pilot wants most and the furthest from
+      // the thumb.
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 2000, owner: FactionClass.trader),
+      );
+
+      await tester.tap(find.byKey(const Key('deploy-drone-recall-all')));
+      await tester.pump();
+
+      expect(recalls, [0]);
+    });
+
+    testWidgets('Recall all is disabled with nothing deployed', (tester) async {
+      await pumpPanel(tester, sector: sector());
+      final button = tester
+          .widget<TextButton>(find.byKey(const Key('deploy-drone-recall-all')));
+      expect(button.onPressed, isNull,
+          reason: 'asserted on the control, not on the outcome: a tap on a '
+              'disabled button does nothing, so "nothing happened" cannot '
+              'distinguish disabled from clamped');
+    });
+
+    testWidgets('the slider states its ceiling', (tester) async {
+      // The "Max" defect: a slider with no labelled maximum is a control whose
+      // promise the pilot cannot check.
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 2000, owner: FactionClass.trader),
+      );
+      expect(find.textContaining('of 7.0K available'), findsOneWidget,
+          reason: 'the ceiling is drones aboard PLUS deployed, because topping '
+              'an existing screen up is the common case');
     });
   });
 
-  group('someone else\'s screen', () {
-    testWidgets('is read-only, and says whose it is', (tester) async {
-      // Asserted by **absence with the positive subject present**, so it cannot
-      // pass because the panel failed to build.
-      await pump(tester,
-          sector: sector(
-              deployed: 4000,
-              owner: FactionClass.pirate,
-              stance: DroneStance.offensive),
-          player: pilot(drones: 1000),
-          onDeploy: (_) {},
-          onRecall: (_) {},
-          onStance: (_) {});
-
-      expect(find.textContaining('4.0K'), findsOneWidget,
-          reason: 'the count has to be visible to anyone deciding to enter');
-      expect(find.textContaining('Pirate'), findsOneWidget);
-      expect(find.byIcon(Icons.add), findsNothing,
-          reason: 'no topping up a rival screen');
-      expect(find.byIcon(Icons.remove), findsNothing);
-      expect(find.byType(SegmentedButton<DroneStance>), findsNothing,
-          reason: 'and no changing its stance');
-    });
-  });
-
-  group('it lives inside Sector Contents, not beside it', () {
-    testWidgets('unframed, it draws no card of its own', (tester) async {
-      // **Nested bordered cards read as two separate sections**, which is the
-      // exact thing this block was folded into Sector Contents to avoid. The
-      // positive subject is present, so an absent PanelCard means "not framed"
-      // rather than "failed to build".
-      await pump(tester, sector: sector(), player: pilot());
-      expect(find.textContaining('Aboard:'), findsOneWidget);
-      expect(find.byType(PanelCard), findsNothing);
-
-      // And the standalone form still frames itself, for any other caller.
-      await pump(tester, sector: sector(), player: pilot(), framed: true);
-      expect(find.byType(PanelCard), findsOneWidget);
-    });
-
-    testWidgets('every control still works unframed', (tester) async {
-      // A fold-in is a mechanical change and mechanical changes are exactly when
-      // a control silently stops being reachable. So the same press, on the
-      // embedded form.
-      final deployed = <int>[];
-      await pump(tester,
-          sector: sector(),
-          player: pilot(drones: 1000),
-          onDeploy: deployed.add);
-      await tester.tap(find.byIcon(Icons.add));
-      await tester.pumpAndSettle();
-      expect(deployed, [SectorScreenPanel.step(available: 1000)]);
-    });
-  });
-
-  group('the honesty note', () {
-    testWidgets('says the screen is not in combat yet', (tester) async {
-      // **The guard against the Attack button's defect.** Deploying takes drones
-      // off your ship and currently buys nothing else; if that caveat is dropped
-      // the panel is lying, and a comment cannot answer for it -- only the text a
-      // pilot reads can.
-      await pump(tester, sector: sector(), player: pilot(), onDeploy: (_) {});
-
-      expect(find.textContaining('not in combat yet'), findsOneWidget,
-          reason: 'the panel must state on its face that it does nothing yet');
-      expect(find.textContaining('costs'), findsOneWidget,
-          reason: 'and that the cost is real');
-    });
-
-    testWidgets('the note stays even once drones are deployed', (tester) async {
-      // The tempting edit is to drop the caveat the moment combat lands
-      // *partially*. It has to be removed deliberately, in the change that makes
-      // it untrue -- not by whoever wires up the card and assumes the note is now
-      // redundant.
-      await pump(tester,
-          sector: sector(
-              deployed: 3000,
-              owner: FactionClass.trader,
-              stance: DroneStance.defensive),
-          player: pilot(),
-          onDeploy: (_) {});
-      expect(find.textContaining('not in combat yet'), findsOneWidget);
-    });
-  });
-
-  group('the stance control', () {
-    testWidgets('offers the three stances and reports the chosen one',
+  group('the stances', () {
+    testWidgets('offers Toll, Defensive and Offensive -- and nothing else',
         (tester) async {
-      final chosen = <DroneStance>[];
-      await pump(tester,
-          sector: sector(
-              deployed: 1000,
-              owner: FactionClass.trader,
-              stance: DroneStance.defensive),
-          player: pilot(),
-          onStance: chosen.add);
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 1000, owner: FactionClass.trader),
+      );
 
+      expect(find.text('Toll'), findsOneWidget);
       expect(find.text('Defensive'), findsOneWidget);
       expect(find.text('Offensive'), findsOneWidget);
-      expect(find.text('Stand down'), findsOneWidget);
+      expect(find.text('Stand down'), findsNothing,
+          reason: 'there is no stand-down stance any more. Whether a screen '
+              'exists is hasDroneScreen\'s question, not the enum\'s');
+    });
+
+    testWidgets('choosing one reports it', (tester) async {
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 1000, owner: FactionClass.trader),
+      );
 
       await tester.tap(find.text('Offensive'));
-      await tester.pumpAndSettle();
-      expect(chosen, [DroneStance.offensive]);
+      await tester.pump();
+      expect(stances, [DroneStance.offensive]);
+
+      // **Re-pump with the sector actually updated.** The panel's `selected:` set
+      // reads `sector.droneStance`, and this fake never writes it back -- so the
+      // 'Toll' segment is still the selected one and tapping it changes nothing.
+      // That is a fact about `SegmentedButton`, not a defect, but it means the
+      // second half of this test has to start from the state the screen would
+      // really be in.
+      await pumpPanel(
+        tester,
+        sector: sector(
+          deployed: 1000,
+          owner: FactionClass.trader,
+          stance: DroneStance.offensive,
+        ),
+      );
+      await tester.tap(find.text('Toll'));
+      await tester.pump();
+      expect(stances, [DroneStance.toll]);
     });
 
     testWidgets('is hidden with nothing deployed', (tester) async {
-      // A stance on an empty screen is a claim about a threat that is not there,
-      // so the control does not appear at all rather than appearing inert.
-      await pump(tester, sector: sector(), player: pilot(), onStance: (_) {});
-      expect(find.byType(SegmentedButton<DroneStance>), findsNothing);
+      await pumpPanel(tester, sector: sector());
+      expect(find.byType(SegmentedButton<DroneStance>), findsNothing,
+          reason: 'hidden, not inert: a stance on an empty screen is a claim '
+              'about a threat that is not there');
     });
   });
 
-  group('the panel cannot describe a threat that is not there', () {
-    // The invariant the screen writes. Asserted on the model, because it is a
-    // property of the data rather than of any one control.
-    test('a screen needs both drones and an owner', () {
-      expect(sector(deployed: 0, owner: FactionClass.trader).hasDroneScreen,
-          isFalse,
-          reason: 'an owner with no drones is not a screen');
-      expect(sector(deployed: 5, owner: null).hasDroneScreen, isFalse,
-          reason: 'drones nobody owns is not a screen either');
-      expect(sector(deployed: 5, owner: FactionClass.trader).hasDroneScreen,
-          isTrue);
+  group('a toll screen', () {
+    testWidgets('states its price and who decides', (tester) async {
+      await pumpPanel(
+        tester,
+        sector: sector(
+          deployed: 2000,
+          owner: FactionClass.trader,
+          stance: DroneStance.toll,
+        ),
+      );
+
+      expect(find.textContaining('1.0K cr'), findsOneWidget,
+          reason: '2000 drones at half a credit each');
+      expect(find.textContaining('pay it, or fight'), findsOneWidget,
+          reason:
+              'the decision is the payer\'s, and that is the whole point of '
+              'a toll over a blockade');
     });
 
-    test('standing down leaves no screen behind', () {
-      final s = sector(deployed: 100, owner: FactionClass.trader);
-      // What `_applyScreen` writes when the last drone is recalled.
-      s.sectorDrones = 0;
-      s.sectorDroneOwner = null;
-      s.droneStance = DroneStance.none;
-      expect(s.hasDroneScreen, isFalse);
-      expect(s.droneStance, DroneStance.none,
-          reason: 'a stance left on an empty screen is a lie about a threat');
+    testWidgets('shows no toll on a defensive screen', (tester) async {
+      await pumpPanel(
+        tester,
+        sector: sector(
+          deployed: 2000,
+          owner: FactionClass.trader,
+          stance: DroneStance.defensive,
+        ),
+      );
+      expect(find.textContaining('cr to pass'), findsNothing,
+          reason: 'a defensive screen charges nothing because it does not let '
+              'anyone through at all -- quoting a price would be quoting for '
+              'something not on offer');
+    });
+  });
+
+  group('a rival screen', () {
+    testWidgets('is read-only, and says whose it is', (tester) async {
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 4000, owner: FactionClass.pirate),
+      );
+
+      // **'Pirates', not 'Pirate'** -- `displayName` is the full faction name, and
+      // "Independent Traders Guild" is 24 characters. That length is the reason
+      // the banner row needs `Expanded`; a test that used the enum name would have
+      // hidden it.
+      expect(find.textContaining('Pirates drones'), findsOneWidget);
+      // **Absence with a positive subject present**, so this cannot pass because
+      // the panel failed to build.
+      expect(find.byKey(const Key('deploy-drone-slider')), findsNothing);
+      expect(find.byKey(const Key('deploy-drone-count')), findsNothing);
+      expect(find.byType(SegmentedButton<DroneStance>), findsNothing);
+      expect(find.text('Not yours. You cannot add to it or change its stance.'),
+          findsOneWidget);
+    });
+
+    testWidgets('a long faction name does not overflow', (tester) async {
+      // The unwrapped `Text` in the banner overflowed by 43px at 430px once the
+      // panel moved into the narrower dialog. Asserting the row's own width
+      // rather than trusting a RenderFlex exception.
+      //
+      // **The `Expanded` in `_foreignBanner` is not what this guards**, and
+      // dropping it leaves this green: `RenderFlex` only gives non-flex children
+      // unbounded width when the `Row` has a flex child, so without it the
+      // `Text` wraps rather than overflows. The original overflow had a
+      // different cause. That is written on the panel, because a comment
+      // explaining a fix whose mechanism was never verified is the thing this
+      // repo has paid for repeatedly.
+      await tester.binding.setSurfaceSize(const Size(430, 900));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 999999, owner: FactionClass.vinari),
+      );
+      expect(tester.takeException(), isNull);
+
+      final text = tester.getSize(
+        find.textContaining('Vinari Collective drones'),
+      );
+      expect(text.width, lessThanOrEqualTo(430));
+    });
+  });
+
+  group('framing', () {
+    testWidgets('unframed, it draws no card of its own', (tester) async {
+      await pumpPanel(tester, sector: sector(), framed: false);
+      expect(find.byType(PanelCard), findsNothing);
+      expect(find.textContaining('Aboard:'), findsOneWidget,
+          reason: 'the positive subject, so an absent PanelCard means "not '
+              'framed" rather than "failed to build"');
+    });
+
+    testWidgets('framed, it titles itself "Deploy Drones"', (tester) async {
+      await pumpPanel(tester, sector: sector(), framed: true);
+      expect(find.byType(PanelCard), findsOneWidget);
+      expect(find.text('Deploy Drones'), findsOneWidget,
+          reason: 'the title is what a pilot reads in the contents list, and '
+              '"Drone Screen" named the *concept* rather than the action');
+    });
+
+    testWidgets('every control still works framed', (tester) async {
+      // A fold-in is a mechanical change, and mechanical changes are exactly
+      // when a control silently stops being reachable.
+      await pumpPanel(
+        tester,
+        sector: sector(),
+        framed: true,
+      );
+
+      await tester.enterText(
+          find.byKey(const Key('deploy-drone-count')), '900');
+      await tester.testTextInput.receiveAction(TextInputAction.done);
+      await tester.pump();
+      expect(deployments, [900]);
+    });
+
+    testWidgets('with no handlers every control is disabled', (tester) async {
+      await pumpPanel(
+        tester,
+        sector: sector(deployed: 1000, owner: FactionClass.trader),
+        withHandlers: false,
+      );
+
+      expect(countField(tester).enabled, isFalse);
+      expect(
+        tester
+            .widget<Slider>(find.byKey(const Key('deploy-drone-slider')))
+            .onChanged,
+        isNull,
+      );
     });
   });
 }

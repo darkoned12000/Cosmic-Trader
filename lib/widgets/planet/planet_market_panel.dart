@@ -75,8 +75,6 @@ class _PlanetMarketPanelState extends State<PlanetMarketPanel> {
     'industrial': 1000,
   };
 
-  static const _marketCommodities = ['minerals', 'organics', 'industrial'];
-
   /// How much cover the **next** order is bought with.
   ///
   /// One control for the card rather than one per commodity row. It is a policy,
@@ -136,7 +134,7 @@ class _PlanetMarketPanelState extends State<PlanetMarketPanel> {
             const SizedBox(height: 8),
             _coverRow(cs),
             const SizedBox(height: 8),
-            for (final type in _marketCommodities) ...[
+            for (final type in PlanetTradeService.sellableCommodities) ...[
               _marketRow(type, planet, cs),
               const SizedBox(height: 6),
             ],
@@ -265,7 +263,7 @@ class _PlanetMarketPanelState extends State<PlanetMarketPanel> {
   /// route on screen, not a promise about the order being placed.
   double _nearestPlanRisk() {
     var lowest = 1.0;
-    for (final type in _marketCommodities) {
+    for (final type in PlanetTradeService.sellableCommodities) {
       final plan = _plan(type, TradeDirection.buy, _marketAmounts[type] ?? 1000,
           widget.planet);
       if (plan.allocations.isEmpty) continue;

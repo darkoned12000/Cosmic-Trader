@@ -29,12 +29,14 @@ import 'package:cosmic_trader/services/game_clock.dart';
 import 'package:cosmic_trader/services/game_tick_service.dart';
 import 'package:cosmic_trader/services/npc_ai/npc_goal.dart';
 import 'package:cosmic_trader/services/npc_ai/npc_ai_service.dart';
+import 'package:cosmic_trader/services/npc_ai/pathfinding_service.dart';
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
 import 'package:cosmic_trader/services/planet_trade_service.dart';
 import 'package:cosmic_trader/widgets/combat_screen.dart';
 import 'package:cosmic_trader/widgets/equalizer_widget.dart';
 import 'package:cosmic_trader/widgets/hud_strip.dart';
+import 'package:cosmic_trader/widgets/trade_route_widget.dart';
 
 class GameShell extends StatefulWidget {
   final Player initialPlayer;
@@ -78,6 +80,7 @@ class _GameShellState extends State<GameShell> {
   Key _galaxyMapKey = UniqueKey();
   Key _portKey = UniqueKey();
   Key _computerKey = UniqueKey();
+  bool _tradeRouteRunning = false;
   Key _planetKey = UniqueKey();
 
   /// Re-keys every screen that reads the universe, together.
@@ -544,6 +547,421 @@ class _GameShellState extends State<GameShell> {
     }
   }
 
+  Future<void> _executeTradeRoute(TradeRouteConfig config) async {
+    if (_tradeRouteRunning) return;
+    if (!mounted) return;
+
+    if (!EnergyService.canMove(_player)) {
+      _showError('Retract the Solar Array before running a trade route.');
+      return;
+    }
+
+    final startSectorId = _player.currentSectorId;
+    final sectors = await UniverseStorage.instance.loadUniverse();
+    if (!mounted) return;
+
+    Sector? sectorById(int id) {
+      for (final s in sectors) {
+        if (s.id == id) return s;
+      }
+      return null;
+    }
+
+    final startSector = sectorById(startSectorId);
+    final targetSector = sectorById(config.toSectorId);
+    if (startSector?.port == null || targetSector?.port == null) {
+      _showError('Trade route requires ports at both sectors.');
+      return;
+    }
+
+    final pathToTarget =
+        PathfindingService.findPath(sectors, startSectorId, config.toSectorId);
+    final pathToStart =
+        PathfindingService.findPath(sectors, config.toSectorId, startSectorId);
+    if (pathToTarget == null || pathToStart == null) {
+      _showError('No warp path found between selected ports.');
+      return;
+    }
+
+    final maxHolds = _player.maxCargo.clamp(0, 999999);
+    final holdsToUse = config.holdsToUse.clamp(1, maxHolds);
+
+    // Handle existing cargo before starting
+    if (_player.cargoUsed > 0) {
+      final shouldProceed = await _confirmTradeRouteCargo(startSector!.port!);
+      if (shouldProceed != true || !mounted) return;
+      await _clearCargoForRoute(startSectorId);
+      if (!mounted) return;
+    }
+
+    _tradeRouteRunning = true;
+    final status = ValueNotifier<String>('Starting trade route...');
+    final cancel = ValueNotifier<bool>(false);
+
+    showDialog<void>(
+      context: context,
+      barrierDismissible: false,
+      builder: (ctx) => ValueListenableBuilder<String>(
+        valueListenable: status,
+        builder: (ctx, msg, _) => AlertDialog(
+          title: const Text('Trade Route Running'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(msg),
+              const SizedBox(height: 12),
+              const LinearProgressIndicator(),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => cancel.value = true,
+              child: const Text('Cancel after cycle'),
+            ),
+          ],
+        ),
+      ),
+    );
+
+    int completed = 0;
+    String? stopReason;
+    try {
+      for (int i = 0; config.untilCantTrade || i < config.iterations; i++) {
+        if (!mounted || cancel.value) {
+          stopReason = cancel.value ? 'Cancelled by user' : 'Stopped';
+          break;
+        }
+        status.value = 'Cycle ${i + 1}: trading at starting port...';
+        await _dockAtSector(startSectorId);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+
+        final okStart = await _tradeAtPort(
+          sectorId: startSectorId,
+          otherSectorId: config.toSectorId,
+          commodities: config.commodities,
+          holdsToUse: holdsToUse,
+        );
+        if (!okStart) {
+          stopReason = 'Not enough stock/demand/credits at starting port';
+          break;
+        }
+
+        status.value =
+            'Cycle ${i + 1}: undocking and warping to destination...';
+        await _undockToSectorTab();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        final warpErr =
+            await _warpAlongPath(pathToTarget, status, cancel, i + 1);
+        if (warpErr != null) {
+          stopReason = warpErr == 'Cancelled by user'
+              ? 'Cancelled by user'
+              : 'Warp to destination failed: $warpErr';
+          break;
+        }
+
+        status.value = 'Cycle ${i + 1}: docking at destination...';
+        await _dockAtSector(config.toSectorId);
+        await Future<void>.delayed(const Duration(milliseconds: 120));
+
+        final okTarget = await _tradeAtPort(
+          sectorId: config.toSectorId,
+          otherSectorId: startSectorId,
+          commodities: config.commodities,
+          holdsToUse: holdsToUse,
+        );
+        if (!okTarget) {
+          stopReason = 'Not enough stock/demand/credits at destination port';
+          // still return home
+          status.value = 'Returning to starting port...';
+          await _undockToSectorTab();
+          final returnErr =
+              await _warpAlongPath(pathToStart, status, cancel, i + 1);
+          if (returnErr != null) {
+            stopReason =
+                'Not enough stock/demand/credits at destination port; return failed: $returnErr';
+            break;
+          }
+          await _dockAtSector(startSectorId);
+          break;
+        }
+
+        status.value = 'Cycle ${i + 1}: returning to starting port...';
+        await _undockToSectorTab();
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        final homeErr =
+            await _warpAlongPath(pathToStart, status, cancel, i + 1);
+        if (homeErr != null) {
+          stopReason = homeErr == 'Cancelled by user'
+              ? 'Cancelled by user'
+              : 'Warp home failed: $homeErr';
+          break;
+        }
+        await _dockAtSector(startSectorId);
+        await Future<void>.delayed(const Duration(milliseconds: 80));
+        completed = i + 1;
+      }
+    } finally {
+      _tradeRouteRunning = false;
+      if (mounted) {
+        Navigator.of(context, rootNavigator: true).maybePop();
+        setState(() {
+          _portKey = UniqueKey();
+        });
+        final msg = stopReason == null
+            ? 'Trade route complete: $completed cycle(s).'
+            : 'Trade route stopped: $stopReason ($completed cycle(s) completed).';
+        ActionLogProvider.global.add(msg, LogType.trade);
+        ScaffoldMessenger.of(context)
+            .showSnackBar(SnackBar(content: Text(msg)));
+      }
+      status.dispose();
+      cancel.dispose();
+    }
+  }
+
+  Future<bool?> _confirmTradeRouteCargo(Port port) async {
+    return showDialog<bool>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Cargo Not Empty'),
+        content: const Text(
+          'Your holds have cargo. Sellable cargo will be sold at this port before starting.\n\n'
+          'WARNING: Any cargo that cannot be sold here will be forfeited and given freely to the port. '
+          'You will not be paid for forfeited cargo.',
+        ),
+        actions: [
+          TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('Cancel')),
+          FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('Acknowledge & Continue')),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _clearCargoForRoute(int sectorId) async {
+    final sectors = await UniverseStorage.instance.loadUniverse();
+    final sector = sectors
+        .where((s) => s.id == sectorId)
+        .cast<Sector?>()
+        .firstWhere((_) => true, orElse: () => null);
+    if (sector?.port == null) return;
+    var player = _player;
+    var p = sector!.port!;
+    final commodities = player.cargo.keys.toList();
+    for (final commodity in commodities) {
+      var qty = player.cargo[commodity] ?? 0;
+      // Sell what we can
+      while (qty > 0 && p.buys(commodity) && p.getDemand(commodity) > 0) {
+        final price = p.getEffectiveBuyPrice(commodity).toInt();
+        if (price <= 0) break;
+        final newCargo = Map<String, int>.from(player.cargo);
+        newCargo[commodity] = (newCargo[commodity] ?? 0) - 1;
+        if ((newCargo[commodity] ?? 0) <= 0) newCargo.remove(commodity);
+        final demand = Map<String, int>.from(p.demand);
+        demand[commodity] = (demand[commodity] ?? 0) - 1;
+        p = p.copyWith(
+          demand: demand,
+          portCredits: ((p.portCredits - price).clamp(0, 1 << 30)).toDouble(),
+        );
+        player = player.copyWith(
+          cargo: newCargo,
+          cargoUsed: (player.cargoUsed - 1).clamp(0, 999999),
+          credits: player.credits + price,
+        );
+        qty = player.cargo[commodity] ?? 0;
+      }
+      // Donate remaining
+      qty = player.cargo[commodity] ?? 0;
+      if (qty > 0) {
+        final newCargo = Map<String, int>.from(player.cargo);
+        newCargo.remove(commodity);
+        final supply = Map<String, int>.from(p.supply);
+        supply[commodity] = (supply[commodity] ?? 0) + qty;
+        p = p.copyWith(supply: supply);
+        player = player.copyWith(
+          cargo: newCargo,
+          cargoUsed: (player.cargoUsed - qty).clamp(0, 999999),
+        );
+      }
+    }
+    await _savePortInSectors(sectorId, p);
+    await _updatePlayer(player);
+  }
+
+  Future<void> _savePortInSectors(int sectorId, Port port) async {
+    final sectors = await UniverseStorage.instance.loadUniverse();
+    final s = sectors
+        .where((x) => x.id == sectorId)
+        .cast<Sector?>()
+        .firstWhere((_) => true, orElse: () => null);
+    if (s?.port == null) return;
+    s!.port = port;
+    await UniverseStorage.instance.saveSectors([s]);
+  }
+
+  Future<void> _dockAtSector(int sectorId) async {
+    if (!mounted) return;
+    setState(() {
+      _currentIndex = 4;
+      _tickService.playerDocked = true;
+    });
+  }
+
+  Future<void> _undockToSectorTab() async {
+    if (!mounted) return;
+    setState(() {
+      _currentIndex = 0;
+      _tickService.playerDocked = false;
+    });
+  }
+
+  Future<String?> _warpAlongPath(
+    List<int> path,
+    ValueNotifier<String> status,
+    ValueNotifier<bool> cancel,
+    int cycle,
+  ) async {
+    // path includes start
+    for (int i = 1; i < path.length; i++) {
+      if (!mounted || cancel.value) {
+        return cancel.value ? 'Cancelled by user' : 'Stopped';
+      }
+      final nextId = path[i];
+      if (!EnergyService.canMove(_player)) {
+        return 'Cannot warp: Solar Array is deployed';
+      }
+      final cost = EnergyService.warpCost(_player);
+      if (!_player.hasEnergy(cost)) {
+        return 'Insufficient energy to warp (need $cost, have ${_player.energy})';
+      }
+      status.value = 'Cycle $cycle: warping to sector $nextId...';
+      final updated = _player.spendEnergy(cost).warpTo(nextId);
+      await _updatePlayer(updated);
+      ActionLogProvider.global
+          .add('Auto-trade warp to sector $nextId', LogType.movement);
+      await Future<void>.delayed(const Duration(milliseconds: 120));
+    }
+    return null;
+  }
+
+  Future<bool> _tradeAtPort({
+    required int sectorId,
+    required int otherSectorId,
+    required List<String> commodities,
+    required int holdsToUse,
+  }) async {
+    final sectors = await UniverseStorage.instance.loadUniverse();
+    final sector = sectors
+        .where((s) => s.id == sectorId)
+        .cast<Sector?>()
+        .firstWhere((_) => true, orElse: () => null);
+    if (sector?.port == null) return false;
+    var port = sector!.port!;
+    var player = _player;
+    final otherSector = sectors
+        .where((s) => s.id == otherSectorId)
+        .cast<Sector?>()
+        .firstWhere((_) => true, orElse: () => null);
+    final otherPort = otherSector?.port;
+    if (otherPort == null) return false;
+
+    // Sell first to free holds
+    final sellCandidates = <String>[];
+    for (final c in commodities) {
+      if (port.buys(c) && (player.cargo[c] ?? 0) > 0) sellCandidates.add(c);
+    }
+    for (final c in sellCandidates) {
+      int sold = 0;
+      int creditsEarned = 0;
+      while ((player.cargo[c] ?? 0) > 0 && port.getDemand(c) > 0) {
+        final price = port.getEffectiveBuyPrice(c).toInt();
+        if (price <= 0) break;
+        final newCargo = Map<String, int>.from(player.cargo);
+        newCargo[c] = (newCargo[c] ?? 0) - 1;
+        if ((newCargo[c] ?? 0) <= 0) newCargo.remove(c);
+        final demand = Map<String, int>.from(port.demand);
+        demand[c] = (demand[c] ?? 0) - 1;
+        port = port.copyWith(
+          demand: demand,
+          portCredits:
+              ((port.portCredits - price).clamp(0, 1 << 30)).toDouble(),
+        );
+        player = player.copyWith(
+          cargo: newCargo,
+          cargoUsed: (player.cargoUsed - 1).clamp(0, 999999),
+          credits: player.credits + price,
+        );
+        sold++;
+        creditsEarned += price;
+        if (sold % 10 == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+      if (sold > 0) {
+        ActionLogProvider.global.add(
+            'Auto-trade: sold $sold $c at sector $sectorId for $creditsEarned cr',
+            LogType.trade);
+      }
+    }
+
+    // Buy commodities that this port sells and other port buys (profitable pair leg)
+    final buyCandidates = <String>[];
+    for (final c in commodities) {
+      if (port.sells(c) && otherPort.buys(c)) buyCandidates.add(c);
+    }
+    for (final c in buyCandidates) {
+      int bought = 0;
+      int creditsSpent = 0;
+      while (player.cargoUsed < holdsToUse && port.getSupply(c) > 0) {
+        final price = port.getEffectiveSellPrice(c).toInt();
+        if (price <= 0) break;
+        final totalCost =
+            (price * (1 + (port.isOwned ? port.ownerTaxRate : 0))).round();
+        if (player.credits < totalCost) break;
+        final newCargo = Map<String, int>.from(player.cargo);
+        newCargo[c] = (newCargo[c] ?? 0) + 1;
+        final supply = Map<String, int>.from(port.supply);
+        supply[c] = (supply[c] ?? 0) - 1;
+        final ownerFee = port.isOwned ? (price * port.ownerTaxRate).round() : 0;
+        port = port.copyWith(
+          supply: supply,
+          portCredits: port.portCredits + price,
+          accumulatedRevenue: port.accumulatedRevenue + ownerFee,
+        );
+        player = player.copyWith(
+          cargo: newCargo,
+          cargoUsed: player.cargoUsed + 1,
+          credits: player.credits - price - ownerFee,
+        );
+        bought++;
+        creditsSpent += price + ownerFee;
+        if (bought % 10 == 0) {
+          await Future<void>.delayed(const Duration(milliseconds: 10));
+        }
+      }
+      if (bought > 0) {
+        ActionLogProvider.global.add(
+            'Auto-trade: bought $bought $c at sector $sectorId for $creditsSpent cr',
+            LogType.trade);
+      }
+    }
+
+    sector.port = port;
+    await UniverseStorage.instance.saveSectors([sector]);
+    await _updatePlayer(player);
+
+    final hasCargoForOther =
+        commodities.any((c) => (player.cargo[c] ?? 0) > 0 && otherPort.buys(c));
+    final canSellHere =
+        commodities.any((c) => (player.cargo[c] ?? 0) > 0 && port.buys(c));
+    if (!hasCargoForOther && !canSellHere) return false;
+    return true;
+  }
+
   void _showError(String message) {
     ScaffoldMessenger.of(context).showSnackBar(
       SnackBar(
@@ -733,6 +1151,7 @@ class _GameShellState extends State<GameShell> {
                       key: _portKey,
                       player: _player,
                       onPlayerUpdate: _updatePlayer,
+                      onExecuteTradeRoute: _executeTradeRoute,
                     ),
                     PlanetScreen(
                       key: _planetKey,
@@ -1007,6 +1426,7 @@ class _GameShellState extends State<GameShell> {
                             key: _portKey,
                             player: _player,
                             onPlayerUpdate: _updatePlayer,
+                            onExecuteTradeRoute: _executeTradeRoute,
                           ),
                           PlanetScreen(
                             key: _planetKey,

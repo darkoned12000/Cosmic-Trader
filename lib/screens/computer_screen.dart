@@ -12,6 +12,7 @@ import 'package:cosmic_trader/screens/bounty_board_screen.dart';
 import 'package:cosmic_trader/screens/knowledge_base_screen.dart';
 import 'package:cosmic_trader/screens/ports_knowledge_base.dart';
 import 'package:cosmic_trader/screens/planets_knowledge_base.dart';
+import 'package:cosmic_trader/screens/port_pair_finder_screen.dart';
 import 'package:cosmic_trader/widgets/banking_widget.dart';
 
 class ComputerScreen extends StatefulWidget {
@@ -99,6 +100,12 @@ class _ComputerScreenState extends State<ComputerScreen> {
         );
       case 'port_report':
         return _buildPortReport(theme, cs);
+      case 'port_pair_finder':
+        return PortPairFinderScreen(
+          player: widget.player,
+          sectors: _sectors,
+          onBack: () => setState(() => _selectedTool = null),
+        );
       case 'economy_report':
         return EconomyReportScreen(
           onBack: () => setState(() => _selectedTool = null),
@@ -214,6 +221,29 @@ class _ComputerScreenState extends State<ComputerScreen> {
                   ),
                   trailing: const Icon(Icons.chevron_right_rounded),
                   onTap: () => setState(() => _selectedTool = 'port_report'),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.cyan.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.swap_calls_rounded,
+                        color: Colors.cyan.shade400, size: 22),
+                  ),
+                  title: const Text('Port Pair Finder',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    'Find profitable 2-port trade pairs and routes',
+                    style: TextStyle(
+                        color: cs.onSurface.withValues(alpha: 0.6),
+                        fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () =>
+                      setState(() => _selectedTool = 'port_pair_finder'),
                 ),
                 const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(

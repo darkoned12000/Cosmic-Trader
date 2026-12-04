@@ -339,6 +339,12 @@ class _TacticalMapState extends State<TacticalMap>
                     color: Colors.pinkAccent,
                     label: 'PIRATE'), // IMPROVEMENT: Pink to be visible
                 _LegendItem(color: Colors.orange, label: 'HAZARD'),
+                // **The swatch IS the marker.** Both are fixed white, so unlike
+                // every faction row here this one cannot drift from what it
+                // describes. The shape is what carries the meaning -- the only
+                // ringed dot on the map -- and the label says so.
+                _LegendItem(
+                    color: Colors.white, label: 'DEPLOYED DRONES (ringed)'),
                 _LegendItem(color: Colors.deepPurpleAccent, label: 'HARDWARE'),
               ],
             ),
@@ -657,6 +663,50 @@ class _TacticalMapPainter extends CustomPainter {
       );
     }
 
+    // Drone screen indicator.
+    //
+    // **Drawn last, on the vertical axis, in fixed WHITE.**
+    //
+    // Last, because it is the only marker that changes what a pilot is expected
+    // to *do*, and it must not be occluded by an NPC dot or a hazard diamond.
+    //
+    // On the vertical axis because both diagonals are taken -- port sits
+    // lower-right, the planet lower-left -- and the only free direction is up.
+    // Pushed to `nodeRadius * 1.4` to clear `_dotOffsets`, whose vertical slots
+    // sit at 10px: at `nodeRadius * 1.0` this marker would land on top of the
+    // fifth ship in a sector.
+    //
+    // White rather than `factionColor(owner)` on purpose: the Vinari read as
+    // deep purple, which is one shade off the Hardware Emporium's
+    // `deepPurpleAccent` -- so a Vinari screen and an emporium port were nearly
+    // the same mark. Whose the screen is lives in the Sector Contents row and the
+    // button subtitle, where there is room to say it in words; the map only has
+    // to say *that* one is here. Gated on `hasDroneScreen`, never on
+    // `sectorDrones > 0`, because drones with no owner are the phantom threat the
+    // predicate exists to reject.
+    if (sector.hasDroneScreen) {
+      final screenPos = pos + Offset(0, -nodeRadius * 1.4);
+      const screenColor = Colors.white;
+
+      // A filled dot inside a ring, so it is legible over both the map's
+      // background and the node's own translucent fill.
+      canvas.drawCircle(
+        screenPos,
+        4.5,
+        Paint()
+          ..color = screenColor
+          ..style = PaintingStyle.fill,
+      );
+      canvas.drawCircle(
+        screenPos,
+        7,
+        Paint()
+          ..color = screenColor.withValues(alpha: 0.55)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+
     // Planet indicator (brown dot with ring)
     if (sector.hasPlanet) {
       final planetPaint = Paint()
@@ -772,6 +822,22 @@ class _TacticalMapPainter extends CustomPainter {
         oldDelegate.selectedTargetId != selectedTargetId) {
       return true;
     }
+
+    // **The deployed drones, compared by value.**
+    //
+    // The rule lives on the model as [Sector.droneScreenDiffersFrom] because the
+    // painter is private and untestable; see its doc comment for why a
+    // `shouldRepaint` that compares `sector` fields is structurally blind to an
+    // in-place mutation on the shared graph.
+    //
+    // **This call site is guarded by a source scan**, because the unit tests
+    // cover the rule and nothing covers whether the painter asks. That is a
+    // structural fact -- does X call Y -- which is the one thing a source scan is
+    // for.
+    if (currentSector.droneScreenDiffersFrom(oldDelegate.currentSector)) {
+      return true;
+    }
+
     if (effectsEnabled || oldDelegate.effectsEnabled) {
       return oldDelegate.animation?.value != animation?.value ||
           oldDelegate.effectsEnabled != effectsEnabled;
