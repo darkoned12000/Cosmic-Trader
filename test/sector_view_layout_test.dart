@@ -4,7 +4,12 @@ import 'package:cosmic_trader/data/models/game_settings.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
+import 'package:cosmic_trader/data/storage/player_exploration_storage.dart';
+import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/screens/sector_view.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
+import 'package:cosmic_trader/widgets/sector_view_widgets/sector_knowledge_bar.dart';
+import 'package:cosmic_trader/widgets/sector_view_widgets/tactical_map.dart';
 import 'support/storage_fakes.dart';
 
 /// Fake universe storage that returns a synthetic universe without touching
@@ -46,6 +51,8 @@ void main() {
 
   tearDown(() {
     UniverseStorage.instanceForTest = null;
+    SectorKnowledgeService.instance.resetForTest();
+    PlayerExplorationStorage.resetForTest();
   });
 
   /// Pumps SectorView at [width] and verifies the layout builds and lays out
@@ -103,5 +110,25 @@ void main() {
 
     final build = tester.widget<SectorView>(find.byType(SectorView));
     expect(build, isNotNull);
+  });
+
+  testWidgets('the sector log and its map markers are wired in',
+      (WidgetTester tester) async {
+    // Mark sector 2 before mounting. The bar and the tactical map both read the
+    // one store, so this also proves the screen subscribes to it.
+    PlayerExplorationStorage.instance.setActivePlayer('pilot');
+    PlayerExplorationStorage.instance.updateKnowledge(2, (k) {
+      k.tags.add(SectorTag.mission);
+      k.bookmarked = true;
+    });
+
+    await pumpAtWidth(tester, 500);
+
+    expect(find.byType(SectorKnowledgeBar), findsOneWidget,
+        reason: 'the log strip is part of the sector screen');
+    final map = tester.widget<TacticalMap>(find.byType(TacticalMap));
+    expect(map.missionSectorIds, contains(2),
+        reason: 'a mission tag must reach the tactical map');
+    expect(map.bookmarkedSectorIds, contains(2));
   });
 }

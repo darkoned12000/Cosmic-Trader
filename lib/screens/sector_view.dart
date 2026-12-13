@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cosmic_trader/core/tw_layout.dart';
 import 'package:cosmic_trader/data/models/npc_ship.dart';
@@ -10,11 +11,13 @@ import 'package:cosmic_trader/widgets/sector_view_widgets/action_log_provider.da
 import 'package:cosmic_trader/widgets/sector_view_widgets/sector_interaction_panel.dart';
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/sector_actions_button.dart';
+import 'package:cosmic_trader/widgets/sector_view_widgets/sector_knowledge_bar.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/ship_status_summary.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/communications_panel.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/tactical_map.dart';
 import 'package:cosmic_trader/widgets/sector_view_widgets/warp_console.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 
 class SectorView extends StatefulWidget {
   final Player player;
@@ -69,10 +72,18 @@ class _SectorViewState extends State<SectorView> {
   /// these needed a cache and the other did not.
   late Player _player;
 
+  /// Marked sectors, cached so a note keystroke does not rebuild the whole
+  /// sector screen. Only the sets the tactical map draws are tracked.
+  Set<int> _bookmarkedSectors = const {};
+  Set<int> _missionSectors = const {};
+
   @override
   void initState() {
     super.initState();
     _player = widget.player;
+    _bookmarkedSectors = SectorKnowledgeService.instance.bookmarkedSectors;
+    _missionSectors = SectorKnowledgeService.instance.missionTargets;
+    SectorKnowledgeService.instance.addListener(_onKnowledgeChanged);
     ActionLogProvider.global.system('Sector View V2 initialized');
     _loadUniverse();
     // Repaint whenever *anything* writes the universe, wherever it was written
@@ -91,6 +102,19 @@ class _SectorViewState extends State<SectorView> {
   }
 
   void _onUniverseChanged() => _refreshFromDisk();
+
+  /// Repaints the tactical map when (and only when) a marker set changes.
+  void _onKnowledgeChanged() {
+    final bookmarked = SectorKnowledgeService.instance.bookmarkedSectors;
+    final mission = SectorKnowledgeService.instance.missionTargets;
+    if (!setEquals(bookmarked, _bookmarkedSectors) ||
+        !setEquals(mission, _missionSectors)) {
+      setState(() {
+        _bookmarkedSectors = bookmarked;
+        _missionSectors = mission;
+      });
+    }
+  }
 
   /// Re-reads the universe **without** the `ensureUniverse` side effect.
   ///
@@ -358,6 +382,7 @@ class _SectorViewState extends State<SectorView> {
     // would keep asking for reads and `setState` after dispose. The tab is
     // rebuilt on every universe key change, so this is not hypothetical.
     UniverseStorage.instance.revision.removeListener(_onUniverseChanged);
+    SectorKnowledgeService.instance.removeListener(_onKnowledgeChanged);
     super.dispose();
   }
 
@@ -406,6 +431,8 @@ class _SectorViewState extends State<SectorView> {
               allSectors: _allSectors,
               player: _player,
               npcs: widget.npcs,
+              bookmarkedSectorIds: _bookmarkedSectors,
+              missionSectorIds: _missionSectors,
               // NEW: Listen for taps on the tactical map
               onWarpTargetSelected: (targetId) {
                 setState(() {
@@ -426,6 +453,8 @@ class _SectorViewState extends State<SectorView> {
             onLandOnPlanet: widget.onOpenPlanet,
             onOpenSectorActions: _openSectorActions,
           ),
+          const SizedBox(height: 12),
+          _knowledgeBar(),
           const SizedBox(height: 12),
           _sectorActionsButton(),
           const SizedBox(height: 12),
@@ -477,6 +506,8 @@ class _SectorViewState extends State<SectorView> {
                         allSectors: _allSectors,
                         player: _player,
                         npcs: widget.npcs,
+                        bookmarkedSectorIds: _bookmarkedSectors,
+                        missionSectorIds: _missionSectors,
                         // NEW: Listen for taps on the tactical map
                         onWarpTargetSelected: (targetId) {
                           setState(() {
@@ -506,6 +537,8 @@ class _SectorViewState extends State<SectorView> {
                       onOpenSectorActions: _openSectorActions,
                       settings: widget.settings,
                     ),
+                    const SizedBox(height: 12),
+                    _knowledgeBar(),
                     const SizedBox(height: 12),
                     _sectorActionsButton(),
                   ],
@@ -587,6 +620,8 @@ class _SectorViewState extends State<SectorView> {
                               allSectors: _allSectors,
                               player: _player,
                               npcs: widget.npcs,
+                              bookmarkedSectorIds: _bookmarkedSectors,
+                              missionSectorIds: _missionSectors,
                               // NEW: Listen for taps on the tactical map
                               onWarpTargetSelected: (targetId) {
                                 setState(() {
@@ -630,6 +665,8 @@ class _SectorViewState extends State<SectorView> {
                               onOpenSectorActions: _openSectorActions,
                               settings: widget.settings,
                             ),
+                            const SizedBox(height: 12),
+                            _knowledgeBar(),
                             const SizedBox(height: 12),
                             _sectorActionsButton(),
                             const SizedBox(height: 12),
@@ -717,6 +754,14 @@ class _SectorViewState extends State<SectorView> {
       onDock: widget.onOpenPort,
       onCollectToll: _collectToll,
       width: width,
+      fedSpaceEnd: widget.fedSpaceEnd,
+    );
+  }
+
+  /// The pilot's log for the current sector, mounted in all three layouts.
+  Widget _knowledgeBar() {
+    return SectorKnowledgeBar(
+      sector: _currentSector!,
       fedSpaceEnd: widget.fedSpaceEnd,
     );
   }

@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/npc_ship.dart';
@@ -15,12 +16,20 @@ class TacticalMap extends StatefulWidget {
   final ValueChanged<int>?
       onWarpTargetSelected; // NEW: Callback for tapped sectors
 
+  /// Player-marked sectors, drawn as an amber ring.
+  final Set<int> bookmarkedSectorIds;
+
+  /// Mission-target sectors, drawn as a magenta flag.
+  final Set<int> missionSectorIds;
+
   const TacticalMap({
     super.key,
     required this.currentSector,
     required this.allSectors,
     required this.player,
     this.npcs = const [],
+    this.bookmarkedSectorIds = const {},
+    this.missionSectorIds = const {},
     this.onWarpTargetSelected, // NEW
   });
 
@@ -309,6 +318,8 @@ class _TacticalMapState extends State<TacticalMap>
                                 npcs: widget.npcs,
                                 effectsEnabled: _effectsEnabled,
                                 selectedTargetId: _selectedTargetId,
+                                bookmarkedSectorIds: widget.bookmarkedSectorIds,
+                                missionSectorIds: widget.missionSectorIds,
                               ),
                             ),
                           );
@@ -339,6 +350,8 @@ class _TacticalMapState extends State<TacticalMap>
                     color: Colors.pinkAccent,
                     label: 'PIRATE'), // IMPROVEMENT: Pink to be visible
                 _LegendItem(color: Colors.orange, label: 'HAZARD'),
+                _LegendItem(color: const Color(0xFFFFC107), label: 'BOOKMARK'),
+                _LegendItem(color: const Color(0xFFAB47BC), label: 'MISSION'),
                 // **The swatch IS the marker.** Both are fixed white, so unlike
                 // every faction row here this one cannot drift from what it
                 // describes. The shape is what carries the meaning -- the only
@@ -365,6 +378,8 @@ class _TacticalMapPainter extends CustomPainter {
   final Animation<double>? animation;
   final bool effectsEnabled;
   final int? selectedTargetId; // NEW
+  final Set<int> bookmarkedSectorIds;
+  final Set<int> missionSectorIds;
 
   _TacticalMapPainter({
     required this.currentSector,
@@ -376,6 +391,8 @@ class _TacticalMapPainter extends CustomPainter {
     this.animation,
     this.effectsEnabled = false,
     this.selectedTargetId,
+    this.bookmarkedSectorIds = const {},
+    this.missionSectorIds = const {},
   }) : super(repaint: animation);
 
   @override
@@ -649,6 +666,22 @@ class _TacticalMapPainter extends CustomPainter {
       ..strokeWidth = isCurrent || isTarget ? 3 : 2;
     canvas.drawCircle(pos, nodeRadius, borderPaint);
 
+    // Player markers. Drawn outside the node's border so they read as
+    // annotations on the map rather than as another sector property.
+    if (bookmarkedSectorIds.contains(sector.id)) {
+      canvas.drawCircle(
+        pos,
+        nodeRadius + 5,
+        Paint()
+          ..color = const Color(0xFFFFC107).withValues(alpha: 0.85)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 1.5,
+      );
+    }
+    if (missionSectorIds.contains(sector.id)) {
+      _missionFlag(canvas, pos + Offset(-nodeRadius * 0.8, -nodeRadius * 0.2));
+    }
+
     if (sector.hasPort) {
       final portColor = sector.port?.isHardwareEmporium == true
           ? Colors.deepPurpleAccent
@@ -802,6 +835,24 @@ class _TacticalMapPainter extends CustomPainter {
     );
   }
 
+  /// A small magenta pennant, drawn in the node's upper-left quadrant (the
+  /// only free diagonal: port upper-right, planet lower-left, drones up).
+  void _missionFlag(Canvas canvas, Offset base) {
+    final pole = Paint()
+      ..color = Colors.white70
+      ..strokeWidth = 1.2;
+    canvas.drawLine(base, base + const Offset(0, -9), pole);
+    final path = Path()
+      ..moveTo(base.dx, base.dy - 9)
+      ..lineTo(base.dx - 6, base.dy - 7)
+      ..lineTo(base.dx, base.dy - 5)
+      ..close();
+    canvas.drawPath(
+      path,
+      Paint()..color = const Color(0xFFAB47BC),
+    );
+  }
+
   static const List<Offset> _dotOffsets = [
     Offset(-7, 7),
     Offset(-7, -7),
@@ -819,7 +870,9 @@ class _TacticalMapPainter extends CustomPainter {
         oldDelegate.canvasSize != canvasSize ||
         oldDelegate.connectedSectors.length != connectedSectors.length ||
         oldDelegate.npcs.length != npcs.length ||
-        oldDelegate.selectedTargetId != selectedTargetId) {
+        oldDelegate.selectedTargetId != selectedTargetId ||
+        !setEquals(oldDelegate.bookmarkedSectorIds, bookmarkedSectorIds) ||
+        !setEquals(oldDelegate.missionSectorIds, missionSectorIds)) {
       return true;
     }
 

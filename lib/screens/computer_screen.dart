@@ -13,16 +13,22 @@ import 'package:cosmic_trader/screens/knowledge_base_screen.dart';
 import 'package:cosmic_trader/screens/ports_knowledge_base.dart';
 import 'package:cosmic_trader/screens/planets_knowledge_base.dart';
 import 'package:cosmic_trader/screens/port_pair_finder_screen.dart';
+import 'package:cosmic_trader/screens/navigation_computer_screen.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 import 'package:cosmic_trader/widgets/banking_widget.dart';
 
 class ComputerScreen extends StatefulWidget {
   final Player player;
   final Function(Player) onPlayerUpdate;
 
+  /// FedSpace boundary for the Navigation Computer's "safe zone" query.
+  final int fedSpaceEnd;
+
   const ComputerScreen({
     super.key,
     required this.player,
     required this.onPlayerUpdate,
+    this.fedSpaceEnd = 9,
   });
 
   @override
@@ -42,6 +48,10 @@ class _ComputerScreenState extends State<ComputerScreen> {
   @override
   void initState() {
     super.initState();
+    // The Navigation Computer, Port Report bookmarks and the map all read one
+    // store. Attaching here is a no-op in the app (the shell already did it)
+    // and makes the screen self-sufficient when mounted on its own.
+    SectorKnowledgeService.instance.attach(widget.player.id);
     _loadUniverse();
   }
 
@@ -100,6 +110,13 @@ class _ComputerScreenState extends State<ComputerScreen> {
         );
       case 'port_report':
         return _buildPortReport(theme, cs);
+      case 'navigation':
+        return NavigationComputerScreen(
+          player: widget.player,
+          sectors: _sectors,
+          fedSpaceEnd: widget.fedSpaceEnd,
+          onBack: () => setState(() => _selectedTool = null),
+        );
       case 'port_pair_finder':
         return PortPairFinderScreen(
           player: widget.player,
@@ -179,6 +196,28 @@ class _ComputerScreenState extends State<ComputerScreen> {
             ),
             child: Column(
               children: [
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
+                      color: Colors.blueAccent.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.explore_rounded,
+                        color: Colors.blueAccent.shade200, size: 22),
+                  ),
+                  title: const Text('Navigation Computer',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    'Chart, search and plan routes across known space',
+                    style: TextStyle(
+                        color: cs.onSurface.withValues(alpha: 0.6),
+                        fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => setState(() => _selectedTool = 'navigation'),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
                 ListTile(
                   leading: Container(
                     padding: const EdgeInsets.all(8),
@@ -703,6 +742,25 @@ class _ComputerScreenState extends State<ComputerScreen> {
                 ),
                 const SizedBox(width: 8),
                 _classBadge(cs, port.portClass),
+                const SizedBox(width: 2),
+                ListenableBuilder(
+                  listenable: SectorKnowledgeService.instance,
+                  builder: (context, _) {
+                    final service = SectorKnowledgeService.instance;
+                    final marked = service.isBookmarked(sector.id);
+                    return IconButton(
+                      visualDensity: VisualDensity.compact,
+                      tooltip:
+                          marked ? 'Remove bookmark' : 'Bookmark this sector',
+                      icon: Icon(
+                        marked ? Icons.bookmark : Icons.bookmark_border,
+                        size: 18,
+                        color: marked ? const Color(0xFFFFC107) : null,
+                      ),
+                      onPressed: () => service.toggleBookmark(sector.id),
+                    );
+                  },
+                ),
               ],
             ),
             const SizedBox(height: 8),

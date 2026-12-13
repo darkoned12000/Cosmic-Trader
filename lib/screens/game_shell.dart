@@ -33,6 +33,8 @@ import 'package:cosmic_trader/services/npc_ai/pathfinding_service.dart';
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
 import 'package:cosmic_trader/services/planet_trade_service.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
+import 'package:cosmic_trader/services/travel_service.dart';
 import 'package:cosmic_trader/widgets/combat_screen.dart';
 import 'package:cosmic_trader/widgets/equalizer_widget.dart';
 import 'package:cosmic_trader/widgets/hud_strip.dart';
@@ -104,6 +106,21 @@ class _GameShellState extends State<GameShell> {
   /// (sector name + faction ambiance). Tab screens still load their own copy.
   List<Sector> _hudSectors = [];
 
+  /// The sector whose arrival has already been written to the pilot's log,
+  /// and whether that write could include a live intel snapshot.
+  ///
+  /// This is the one place a visit is recorded, so every movement path (warp
+  /// console, galaxy map, combat flee) counts exactly once. The service also
+  /// dedupes within a tick, but the shell knows when it has a `Sector` object
+  /// to hand over, and a first call without one must be followed by a second
+  /// that captures the intel.
+  int? _knowledgeSectorId;
+  bool _knowledgeCapturedIntel = false;
+
+  /// True while a plotted course is being flown hop by hop. A second Move
+  /// must not start a competing journey over the same player.
+  bool _travelling = false;
+
   final GameTickService _tickService = GameTickService(
     tickInterval: const Duration(seconds: 30),
   );
@@ -164,9 +181,38 @@ class _GameShellState extends State<GameShell> {
       await UniverseStorage.instance.ensureUniverse();
       final sectors = await UniverseStorage.instance.loadUniverse();
       if (mounted) setState(() => _hudSectors = sectors);
+      await _trackSectorKnowledge();
     } catch (_) {
       // HUD strip degrades gracefully to "…" until the universe is available.
     }
+  }
+
+  /// Records the pilot's arrival in their current sector, once.
+  ///
+  /// Attaches the knowledge store to this player first, and waits for the game
+  /// clock: a visit stamped at tick 0 before the clock loads would read as
+  /// stale the moment it became tick 5,000, and freshness would be a lie for
+  /// the rest of the session.
+  Future<void> _trackSectorKnowledge() async {
+    final id = _player.currentSectorId;
+    if (id == _knowledgeSectorId && _knowledgeCapturedIntel) return;
+    await SectorKnowledgeService.instance.attach(_player.id);
+    await GameClock.load();
+    if (!mounted) return;
+    Sector? sector;
+    for (final s in _hudSectors) {
+      if (s.id == id) {
+        sector = s;
+        break;
+      }
+    }
+    _knowledgeSectorId = id;
+    _knowledgeCapturedIntel = sector != null;
+    SectorKnowledgeService.instance.recordVisit(
+      id,
+      sector: sector,
+      fedSpaceEnd: _settings.fedSpaceEnd,
+    );
   }
 
   Future<void> _loadNpcs() async {
@@ -345,6 +391,10 @@ class _GameShellState extends State<GameShell> {
         }
         _bustUniverseKeys();
       });
+      _knowledgeSectorId = null;
+      _knowledgeCapturedIntel = false;
+      SectorKnowledgeService.instance.forgetArrival();
+      _loadHudSectors();
       _updatePlayer(_player);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -378,6 +428,8 @@ class _GameShellState extends State<GameShell> {
         if (updated.currentSectorId != prevSector) {
           _triggerWarp(updated.currentSectorId);
         }
+        // Fire-and-forget: a failed log write must not fail the player save.
+        _trackSectorKnowledge();
       }
     } catch (e) {
       if (mounted) {
@@ -973,20 +1025,107 @@ class _GameShellState extends State<GameShell> {
     );
   }
 
-  void _onSectorSelected(int sectorId) {
+  /// Moves the pilot to [sectorId], one warp at a time for normal engines.
+  ///
+  /// Standard travel walks the shortest path, charging every hop and recording
+  /// every sector entered, so the chart fills in along the way instead of
+  /// jumping from origin to destination. The rule lives in [TravelService] so
+  /// the map, the cost and a future transwarp drive share one implementation.
+  ///
+  /// The Sector screen is shown **first** and the hops are committed one at a
+  /// time with a short pause between them: a journey that lands before the
+  /// screen switches is indistinguishable from a teleport, which is exactly
+  /// what the route line was supposed to stop being.
+  Future<void> _onSectorSelected(int sectorId) async {
+    if (_travelling) {
+      _showError('A course is already underway.');
+      return;
+    }
     if (!EnergyService.canMove(_player)) {
       _showError('Retract the Solar Array before moving.');
       return;
     }
-    if (_player.currentSectorId != sectorId) {
-      setState(() {
-        _player = _player.warpTo(sectorId);
-      });
-      _updatePlayer(_player);
-      _triggerWarp(sectorId);
+    if (_player.currentSectorId == sectorId) {
+      setState(() => _currentIndex = 0);
+      return;
     }
+
+    final sectors = _hudSectors.isNotEmpty
+        ? _hudSectors
+        : await UniverseStorage.instance.loadUniverse();
+    final plan = TravelService.plan(
+      sectors: sectors,
+      from: _player.currentSectorId,
+      to: sectorId,
+      player: _player,
+    );
+    if (!plan.reachable) {
+      _showError('No route to Sector #$sectorId.');
+      setState(() => _currentIndex = 0);
+      return;
+    }
+
+    final run = plan.runWith(_player.energy);
+    if (!run.moved) {
+      _showError('Not enough energy to leave this sector.');
+      setState(() => _currentIndex = 0);
+      return;
+    }
+
+    final origin = _player.currentSectorId;
+    // Show the destination screen before moving, so the pilot watches the
+    // journey rather than arriving to find it already over.
     setState(() => _currentIndex = 0);
+    _travelling = true;
+    try {
+      var expected = origin;
+      var landed = 0;
+      // One beat on the origin sector before the first hop, so the screen is
+      // not still settling when the ship leaves.
+      await Future.delayed(travelHopPause);
+      for (final hop in run.hops) {
+        if (!mounted) return;
+        // Rebased on the live player every hop, not chained from a snapshot:
+        // a trade or a payout during the pause must not be overwritten by the
+        // next hop. A change of position means somebody else moved us, and the
+        // rest of this course is no longer the pilot's.
+        if (_player.currentSectorId != expected) {
+          _showError(
+              'Course interrupted - you are no longer at Sector #$expected.');
+          break;
+        }
+        if (!_player.hasEnergy(hop.energyCost)) {
+          _showError('Not enough energy to continue from Sector #$expected.');
+          break;
+        }
+        await _updatePlayer(
+            _player.spendEnergy(hop.energyCost).warpTo(hop.sectorId));
+        expected = hop.sectorId;
+        landed++;
+        if (landed < run.hops.length) {
+          await Future.delayed(travelHopPause);
+        }
+      }
+      if (landed > 0) {
+        ActionLogProvider.global.movement(
+          'Travelled $landed hop${landed == 1 ? '' : 's'} from '
+          'Sector #$origin to Sector #$expected',
+        );
+      }
+      if (landed < plan.hopCount && mounted) {
+        _showError(
+          'Stopped at Sector #$expected after $landed '
+          'hop${landed == 1 ? '' : 's'} - not enough energy to continue.',
+        );
+      }
+    } finally {
+      _travelling = false;
+    }
   }
+
+  /// Pause in each sector during a plotted-course move, so each arrival is
+  /// visible. Short enough that a ten-hop trip is not a chore.
+  static const Duration travelHopPause = Duration(milliseconds: 800);
 
   /// Switches to the Planet tab with a fresh PlanetScreen and plays the
   /// docking thump.
@@ -1000,6 +1139,9 @@ class _GameShellState extends State<GameShell> {
 
   Future<void> _handleLogout() async {
     await PlayerStorage.instance.savePlayer(_player);
+    if (SectorKnowledgeService.instance.isAttached) {
+      await SectorKnowledgeService.instance.persistNow();
+    }
     if (mounted) {
       Navigator.of(context).pushAndRemoveUntil(
         MaterialPageRoute(builder: (_) => const LoginScreen()),
@@ -1026,6 +1168,10 @@ class _GameShellState extends State<GameShell> {
         NpcStorage().saveAll(_npcs),
         SettingsStorage.instance.save(_settings),
         EconomyMetrics.global.persist(),
+        // The knowledge store debounces writes; a bookmark made a moment
+        // before exit must not be the one lost to a pending timer.
+        if (SectorKnowledgeService.instance.isAttached)
+          SectorKnowledgeService.instance.persistNow(),
       ]).timeout(const Duration(seconds: 10));
     } catch (e) {
       debugPrint('[GameShell] Final save on exit failed: $e');
@@ -1146,6 +1292,7 @@ class _GameShellState extends State<GameShell> {
                       key: _computerKey,
                       player: _player,
                       onPlayerUpdate: _updatePlayer,
+                      fedSpaceEnd: _settings.fedSpaceEnd,
                     ),
                     PortScreen(
                       key: _portKey,
@@ -1421,6 +1568,7 @@ class _GameShellState extends State<GameShell> {
                             key: _computerKey,
                             player: _player,
                             onPlayerUpdate: _updatePlayer,
+                            fedSpaceEnd: _settings.fedSpaceEnd,
                           ),
                           PortScreen(
                             key: _portKey,

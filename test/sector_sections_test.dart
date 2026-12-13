@@ -77,7 +77,7 @@ void main() {
     /// Project widgets that are mounted but are **not** sections.
     ///
     /// A short, named list -- unlike the framework denylist the first attempt
-    /// used, this is four entries long and each carries a reason.
+    /// used, this is five entries long and each carries a reason.
     ///
     /// `SectorActionsButton` is a **control**, not a panel: it is a button in the
     /// sector's own layout, in the position the Dock button has always occupied,
@@ -90,6 +90,9 @@ void main() {
           "a control that opens the Sector Actions modal, not a section",
       "SectorActionsDialog":
           "the modal itself; built by SectorActionsButton, never mounted here",
+      "SectorKnowledgeBar":
+          "a one-line sector log (bookmark, tags, freshness, note), an "
+              "annotation strip rather than a panel",
       'ActionLogProvider': 'a ChangeNotifier singleton, not a widget',
     };
 

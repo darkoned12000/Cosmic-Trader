@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cosmic_trader/data/models/player.dart';
+import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
+import 'package:cosmic_trader/data/storage/player_exploration_storage.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
 import 'package:cosmic_trader/screens/computer_screen.dart';
 import 'package:cosmic_trader/screens/ports_knowledge_base.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 import 'support/storage_fakes.dart';
 
 /// Fake universe storage that returns a synthetic universe without touching
@@ -42,6 +45,8 @@ void main() {
 
   tearDown(() {
     UniverseStorage.instanceForTest = null;
+    SectorKnowledgeService.instance.resetForTest();
+    PlayerExplorationStorage.resetForTest();
   });
 
   Future<void> pumpComputer(WidgetTester tester) async {
@@ -66,6 +71,11 @@ void main() {
     // the tick service (gray screen, "[TickService] Stopped").
     await pumpComputer(tester);
 
+    // The Computer menu is a scrolling list, and adding the Navigation
+    // Computer pushed Ports Guide below an 800x600 test viewport. A tap on an
+    // off-screen widget silently does nothing, so scroll it into view first.
+    await tester.ensureVisible(find.text('Ports Guide'));
+    await tester.pumpAndSettle();
     await tester.tap(find.text('Ports Guide'));
     await tester.pumpAndSettle();
     expect(find.byType(PortsKnowledgeBaseScreen), findsOneWidget,
@@ -79,5 +89,41 @@ void main() {
     expect(find.text('Banking'), findsOneWidget,
         reason: 'back should return to the Computer menu, not pop the app');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Port Report can bookmark a sector into the pilot log',
+      (WidgetTester tester) async {
+    UniverseStorage.instanceForTest = ReadOnlyUniverse([
+      Sector(
+        id: 1,
+        name: 'Alpha Prime',
+        x: 0,
+        y: 0,
+        warpRoutes: const [2],
+        hasPort: true,
+        port: const Port(
+          name: 'Stardock',
+          portClass: PortClass.federal,
+          buyPrices: {'minerals': 40.0},
+          sellPrices: {'industrial': 220.0},
+        ),
+      ),
+      _makeSector(2, 'Beta Reach'),
+    ]);
+
+    await pumpComputer(tester);
+    await tester.tap(find.text('Port Report'));
+    await tester.pumpAndSettle();
+
+    expect(find.byIcon(Icons.bookmark_border), findsOneWidget);
+    await tester.tap(find.byIcon(Icons.bookmark_border));
+    await tester.pump();
+
+    expect(SectorKnowledgeService.instance.isBookmarked(1), isTrue);
+    expect(find.byIcon(Icons.bookmark), findsOneWidget,
+        reason: 'the control must show the state it just wrote');
+
+    // Let the debounced write fire so no timer outlives the test.
+    await tester.pump(const Duration(milliseconds: 500));
   });
 }

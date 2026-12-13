@@ -141,7 +141,10 @@ lib/
                                      ShipDefinition with per-faction templates
       hardware_data.dart          -- HardwareCategory enum, HardwareItem class, full item catalog
       ship_equipment_types.dart   -- HullType/ShieldType/EngineType/WeaponType/ModuleType enums + stat maps
-      sector_knowledge.dart       -- per-sector player knowledge (discovered, visited, bookmarked, notes)
+      sector_knowledge.dart       -- per-sector player knowledge: discovered/visited/scan
+                                     stamps, game-tick intel age, bookmarks, notes, tags and
+                                     the last-seen intel snapshot (port prices/owner/defense,
+                                     NPCs, hazard, drones). Owns freshness thresholds
       port_defense_config.dart    -- port defense stats per level (shield, firepower, special abilities)
     storage/
       player_storage.dart         -- singleton, file JSON (players.json), register/login/update/loadPlayers
@@ -149,7 +152,9 @@ lib/
                                      graph for the session** (generate/regenerate/patch)
       settings_storage.dart       -- singleton, file JSON (settings.json), persist GameSettings
       npc_storage.dart            -- singleton, file JSON (npcs.json), loadAll/saveAll
-      player_exploration_storage.dart -- per-player visited-sector persistence
+      player_exploration_storage.dart -- per-player knowledge persistence (schema v3), with
+                                     migration from flat `lastVisited`, `visited` lists and v2
+                                     per-player maps
   screens/
     login_screen.dart             -- form, starfield, caps-lock detection, navigate to GameShell/Register
     register_screen.dart          -- 3-step registration (credentials, faction+portrait, ship w/ class
@@ -167,8 +172,12 @@ lib/
     port_screen.dart              -- trading, supply/demand, port ownership, mini-games (lottery/hack/jam),
                                      hardware emporium, port combat, adaptive layout
     port_management_screen.dart   -- full port management (defense upgrades, pricing, revenue, rename)
-    computer_screen.dart          -- tool hub: Banking, Port Report, Economy Report, Bounty Board,
-                                     Knowledge Base, Ports Guide, Planet Guide, Faction Rankings
+    computer_screen.dart          -- tool hub: Navigation Computer, Banking, Port Report, Economy
+                                     Report, Bounty Board, Knowledge Base, Ports Guide, Planet
+                                     Guide, Faction Rankings
+    navigation_computer_screen.dart -- the pilot's chart: explored %, nearest known services,
+                                     fog-aware search, route preview (energy/hazards/hostiles),
+                                     recent jumps
     settings_screen.dart          -- universe gen form, commodity price/qty editor, theme picker,
                                      audio/video/font settings, warp-balance, regen options
     knowledge_base_screen.dart    -- expandable faction lore cards, rich-text rendering
@@ -196,6 +205,9 @@ lib/
     system_resources_widget.dart  -- dev overlay with FPS, CPU, memory monitoring
     dev_profiler.dart             -- lightweight named-span profiling tool
     galaxy_map/
+      galaxy_camera.dart          -- pure orbit camera: yaw/pitch/zoom/pan -> GalaxyProjection
+                                     (screen, perspective scale, depth); the one projection
+                                     the painter and the hit tester both consume
       galaxy_map_painter.dart     -- extracted CustomPainter for galaxy map rendering
       minimap_painter.dart        -- minimap overview CustomPainter
       galaxy_hit_test.dart        -- extracted hit-testing logic for galaxy map
@@ -206,7 +218,14 @@ lib/
       warp_console.dart           -- adjacent sector chips + direct-ID input, validation
       sector_interaction_panel.dart -- NPC list (Hail/Attack/Scan details) + planet land/scan
       communications_panel.dart   -- Messages/Scan/Hail tabbed panel
+      sector_knowledge_bar.dart   -- the sector log strip: bookmark, tags, mission marker,
+                                     freshness chip, note dialog, intel rescan
       ship_status_summary.dart    -- compact hull/shields/cargo progress bars for sector view
+    sector_knowledge/
+      sector_knowledge_style.dart -- presentation for SectorTag/IntelFreshness + the
+                                     freshness chip
+      sector_intel_summary.dart   -- one rendering of a stored intel snapshot, shared by the
+                                     Galaxy Map, Sector View and Navigation Computer
     planet/
       planet_colony_card.dart     -- the Colony card: population, three workforce
                                      tracks, derived drones, per-axis steppers
@@ -285,6 +304,16 @@ lib/
                                      sets `scanned`, credits the owner +1 standing, persists,
                                      logs. Shared by the planet tab and the sector panel, so
                                      the two cannot charge different prices for one action
+    sector_knowledge_service.dart -- the live per-player knowledge store (ChangeNotifier over
+                                     PlayerExplorationStorage): attach, bookmarks, tags, notes,
+                                     visit/scan recording with a debounced write
+    navigation_intel.dart         -- pure chart queries: BFS hops, fog-aware search, nearest
+                                     known service/port/owned port/unvisited/safe zone, route
+                                     preview with energy cost and known-hazard warnings
+    travel_service.dart           -- one travel rule for two modes: standard (one warp per
+                                     hop along the shortest path, every arrival charged) and
+                                     transwarp (one jump, same total price until the drive
+                                     defines its own). Plans split against an energy pool
     game_clock.dart               -- **THE clock.** `GameClock.tick` is the only notion of
                                      game time in the codebase. 1 tick = 30s, so 120/hour,
                                      2,880/day, 20,160/week. Persisted on
@@ -313,7 +342,7 @@ lib/
       port_combat_service.dart    -- port combat resolution engine (shared siege core) with defense stats
 ```
 
-## File inventory (158 source files, 135 test files, 1478 tests passing
+## File inventory (171 source files, 148 test files, 1570 tests passing
 
 | Path | Role |
 |------|------|
@@ -339,7 +368,7 @@ lib/
 | `lib/data/models/ship_templates.dart` | Ship class types + per-faction ship definitions (12 ships). Also owns **`ShipClassDroneProfile`**: `maxDrones` / `maxDronesPerAttack` / `offensiveOdds` keyed by **class**, not per ship — 12 definitions × 3 numbers is 12 copies of the same four values, and a helper copied N times drifts. The first two are deliberately *not* derivable from one another (the ratio is near-constant at 17-25%, which is exactly what tempts a derived getter), and the odds are what make the classes roles rather than sizes |
 | `lib/data/models/hardware_data.dart` | Hardware item catalog (services, hulls, shields, engines, weapons, modules) |
 | `lib/data/models/ship_equipment_types.dart` | Equipment type enums + stat maps |
-| `lib/data/models/sector_knowledge.dart` | per-sector player knowledge (discovered, visited, bookmarked, notes) |
+| `lib/data/models/sector_knowledge.dart` | One sector's entry in the pilot's log: discovery/visit/scan stamps, `lastSeenTick` age in **game ticks**, bookmarks, notes, a multi-value `SectorTag` set (mission is a tag, the integration point for a future quest system), and a `SectorIntel` snapshot of port prices/owner/defense, NPC presence, hazard and drones. `freshnessAt(tick)` derives fresh/recent/stale from the stamp so it can never disagree with it; `fromJson` is total and reads legacy single-tag records |
 | `lib/data/models/port_defense_config.dart` | port defense stats per level (shield, firepower, special abilities) |
 | `lib/data/storage/bounty_storage.dart` | Bounty file I/O (`bounties.json`), failures logged not swallowed |
 | `lib/data/storage/economy_metrics_storage.dart` | Economy snapshot file I/O (restore on launch, save on exit) |
@@ -347,7 +376,7 @@ lib/
 | `lib/data/storage/universe_storage.dart` | Universe file I/O, and the owner of the **single shared in-memory graph**. `loadUniverse()` returns the cached list, `saveUniverse` adopts its argument (so the generator's fresh list becomes truth through the same save), `saveSectors` merges by id, `deleteUniverse` clears the cache. Adopt happens *before* the write, so a failed write costs durability rather than the running game; a failed *load* does not populate the cache, so a corrupt file cannot masquerade as an empty galaxy. `sharedUniverse` exposes the graph for identity checks; `testDirectory`/`invalidateCache` are the test seams |
 | `lib/data/storage/settings_storage.dart` | Settings file I/O |
 | `lib/data/storage/npc_storage.dart` | NPC ships file I/O |
-| `lib/data/storage/player_exploration_storage.dart` | Per-player visited-sector persistence |
+| `lib/data/storage/player_exploration_storage.dart` | Per-player knowledge persistence, schema v3 (`{"version":3,"players":{id:{"knowledge":{sectorId:{...}}}}}`). Migrates every earlier shape: `{"visited":[ids]}`, flat `lastVisited`, and v2 per-player `lastVisited` maps. A migrated sector keeps its wall-clock timestamp and gets **no invented tick stamp**, so its intel reads `unknown` rather than `stale`. One corrupt record is skipped, not fatal to the rest of the map |
 | `lib/screens/login_screen.dart` | Login form |
 | `lib/screens/register_screen.dart` | 3-step registration (credentials, faction+portrait, ship) |
 | `lib/screens/game_shell.dart` | Main game shell + 7-tab routing + tick service |
@@ -355,10 +384,10 @@ lib/
 | `lib/screens/planet_screen.dart` | Planet hub (scan/claim/colony/level-up/transfer/trade). **2,591 lines**, down from 3,947 — the shared universe deleted ~400 lines of stale-reconciliation. Its 1-second poll now only does three things: retry an unlanded write, adopt the graph if regeneration replaced it, and repaint if the fingerprint moved. The **Market card, the Freight Report and the dense-row controls are extracted** — see `lib/widgets/planet/planet_market_panel.dart`, `planet_trade_report.dart`, `planet_mini_controls.dart`. What stays here is what owns the player's wallet (place, cancel, withdraw, bank), because the screen owns the credits and the write. The Colony card is **never gated** on population — a world with no colonists renders an empty state, not nothing |
 | `lib/screens/ship_status.dart` | Ship stats + rename + owned ports + pilot portrait in Player Info with a Change Appearance row. The card formerly called "Cargo Hold & Components" is now **Cargo & Equipment** and splits the two: cargo is the resource types sharing one hold, equipment is the ordnance and takes no hold space |
 | `lib/screens/avatar_editor_screen.dart` | Save/Cancel wrapper around a **pinned** preview + `AvatarDesigner`; the preview is outside the scroll view on purpose |
-| `lib/screens/galaxy_map.dart` | Interactive galaxy map using extracted painter/hit-test helpers |
 | `lib/screens/port_screen.dart` | Trading + mini-games + hardware emporium |
 | `lib/screens/port_management_screen.dart` | Full port management (defense upgrades, pricing, revenue, rename) |
-| `lib/screens/computer_screen.dart` | Computer tool hub (7 tools: Banking, Port Report, Economy Report, Bounty Board, Knowledge Base, Ports Guide, Rankings) |
+| `lib/screens/computer_screen.dart` | Computer tool hub (9 tools: Navigation Computer, Banking, Port Report, Port Pair Finder, Economy Report, Bounty Board, Knowledge Base, Ports Guide, Planet Guide, Faction Rankings). The Port Report card carries a bookmark toggle that writes the pilot's log |
+| `lib/screens/navigation_computer_screen.dart` | Chart overview (known vs total, explored %, recent discoveries), nearest-known queries, fog-aware search with tag filters, selected-sector intel + route preview, recent jumps. Reads `NavigationIntel` and never touches the universe directly |
 | `lib/screens/settings_screen.dart` | Universe gen form + commodity editor + theme/audio/video/font + Automation (dev console, tick controls, grants/drains, diagnostics) |
 | `lib/screens/economy_report_screen.dart` | Session trade metrics report (totals, avg-vs-base, faction net/loot/holdings, copy, reset) |
 | `lib/screens/bounty_board_screen.dart` | Bounty Board (active/claim/post with type-ahead, paid history). Shows a target face when the NPC is still in the roster, **or when the target is the player** (a mark on a player has no NPC behind it, and the Federation posts on players from their alignment — roster-only lookup left the row the player most cares about as the only one with no picture). A target that is neither gets none, which is not an error state |
@@ -408,13 +437,22 @@ lib/
 | `lib/widgets/sector_view_widgets/sector_actions_dialog.dart` | The **sector action surface** — one modal for what you can *do* to the sector you are in: the deploy panel, and docking. **Scoped down on request**: the read-only roster and the per-world landing rows were cut, because the roster restated Sector Contents and the landing verb takes no argument (the planet screen does its own selection), so a row per world could not have named which world it meant. Plus **`sectorActionsSummary(sector, player)`**, the pure function the button's subtitle reads, and the first production consumer of `hasDroneScreen`. **Takes `readPlayer` as a getter, not a `Player`** — `showDialog` builds in the overlay, so `SectorView`'s `setState` does not rebuild it and a captured player goes stale the moment a drone moves (a live bug: the deploy persisted and the panel kept showing the old count). **The per-contact interactions stay in Sector Contents**; duplicating `SCAN`/`HAIL`/`TRADE`/`ATTACK` would be a second implementation of a control set that must agree with the first. **It carries `fedSpaceEnd` and states the safe-zone rule in prose**, dropping `onDeploy` (but not `onRecall` — withdrawing is not deploying) so a control the screen will refuse is never offered as though it worked |
 | `lib/widgets/sector_view_widgets/sector_actions_button.dart` | `showSectorActions` (a free function — opening a modal is not a widget) and `SectorActionsButton`, the control mounted in **all three** layouts. **Carries the sector's state on its face** (`sectorActionsSummary`) and turns into a **warning** — shield icon, error colour — when the screen belongs to someone else, derived from `hasDroneScreen` so an ownerless count never paints a threat. **Docking pops the dialog first**, because pushing a route on top of an open modal stacks a screen on a dialog. A **control, not a section**: `sector_sections_test.dart` lists it as a sub-widget |
 | `lib/widgets/sector_view_widgets/ship_status_summary.dart` | Compact ship stats card |
-| `lib/widgets/galaxy_map/galaxy_map_painter.dart` | Extracted CustomPainter for galaxy map rendering |
+| `lib/widgets/sector_view_widgets/sector_knowledge_bar.dart` | One-line sector log for the current sector: bookmark, multi-tag menu, mission marker, freshness chip, note dialog and intel rescan. An annotation strip, not a seventh section (listed in `sector_sections_test.dart`'s sub-widgets) |
+| `lib/widgets/sector_knowledge/sector_knowledge_style.dart` | Presentation for `SectorTag` and `IntelFreshness` (colour/icon), plus `IntelFreshnessChip`. Kept out of the model so storage stays Flutter-light and saved tags never depend on how they are drawn |
+| `lib/widgets/sector_knowledge/sector_intel_summary.dart` | The single rendering of a stored intel snapshot (freshness, port/class/owner/defenses, prices, hazard, NPCs, worlds, drones), shared by the Galaxy Map, Sector View and Navigation Computer so a new field cannot land in one and not the others |
+| `lib/widgets/galaxy_map/galaxy_map_extras.dart` | `GalaxyFilter` + the pure `galaxyFilterMatches` (fog-aware: port/hazard/owned filters never match an unvisited sector), `GalaxyRoute` BFS, the animated overlay painter (bookmark/mission flags, tag rings, note glyphs), the sector log card, and the bookmarks sheet |
+| `lib/widgets/galaxy_map/galaxy_camera.dart` | Pure `GalaxyCamera` (yaw/pitch/zoom/pan) and `GalaxyProjection` (screen, scale, depth). The 2D force layout is the source of truth; the camera only projects it, with a small stable per-sector `z` lift. Shared by the painter and the hit tester so what is drawn and what is tapped cannot disagree |
+| `lib/widgets/galaxy_map/galaxy_map_painter.dart` | Extracted CustomPainter for galaxy map rendering. `visibleSectorIds` dims (never hides) non-matching sectors when a filter is active, leaving the current sector as the anchor. Draws the nebula wash, travelling warp motes, breathing nodes, and -- when given `projections` -- depth-sorted, perspective-scaled nodes. Null projections is the original flat path |
+| `lib/screens/galaxy_map.dart` | Interactive galaxy map: 2D pan/zoom via `InteractiveViewer`, or an orbitable 3D view (drag to orbit, pinch/scroll to zoom, Shift/right-drag to pan) behind a toggle beside the search field. Both modes share selection, filters, fog, routes and bookmarks; the 3D layer only changes projection and gestures. Move executes the plotted course through `TravelService` (hop by hop, charged, each arrival recorded), so the route line is no longer decorative. The Sector screen is shown first and each hop is committed in turn with a short pause, rebased on the live player every hop so a trade during the pause is not overwritten |
 | `lib/widgets/galaxy_map/minimap_painter.dart` | Minimap overview CustomPainter |
 | `lib/widgets/galaxy_map/galaxy_hit_test.dart` | Extracted hit-testing logic for galaxy map |
 | `lib/widgets/shared/panel_card.dart` | Shared `PanelCard` — density-aware rounded panel with optional icon/title/trailing header |
 | `lib/widgets/shared/stat_bar.dart` | Shared `StatBar` — optional icon + label + progress bar + value row (inline) or label/value above bar (stacked); hull/shields/cargo, planet & faction bars. **Both layouts flex label and value with ellipsis** — two natural-width Texts overflowed at 430px |
 | `lib/widgets/shared/hud_pill.dart` | Shared `HudPill` — tiny rounded badge (port/faction/sabotaged/stat-chip tags) with radius/padding/font/icon overrides |
 | `lib/widgets/shared/data_table_shell.dart` | Shared `DataTableShell` — bordered dense table (header + divider-separated rows) |
+| `lib/services/sector_knowledge_service.dart` | The live per-player log: a `ChangeNotifier` over `PlayerExplorationStorage`. `attach(playerId)` coalesces concurrent attaches into one load; bookmark/tag/note mutations notify and write on a 400ms debounce (`persistNow()` for exit and tests); `recordVisit` captures intel and marks adjacent sectors **discovered but not visited**, deduped per sector per tick and resettable with `forgetArrival()` after a universe regeneration |
+| `lib/services/navigation_intel.dart` | Pure chart queries over one galaxy + one log: BFS hop distances, fog-aware search (id always; name/intel only when visited), nearest port/emporium/owned port/unvisited/safe zone, and `routeTo` producing path + engine-adjusted energy + warnings (hazard, drones, pirates, uncharted). Never reads storage or the clock |
+| `lib/services/travel_service.dart` | The one travel rule. `TravelMode.standard` walks the shortest path one warp per hop, each hop charged `EnergyService.warpCost(hops: 1)`; `TravelMode.transwarp` is one jump priced at exactly what the route would cost (the drive buys time, not a discount — its own cost rule is a future balance decision). `TravelPlan.runWith(energy)` splits a trip at the last affordable hop, so a short tank stops in order rather than being refused at the origin. No drive exists yet; the mode is implemented and tested so it is a caller change later |
 | `lib/services/game_clock.dart` | **The** clock. `tick`, `ticksPerHour` (120), `ticksPerDay` (2,880), `format`, `remaining`, `isActive`/`hasPassed`, `periodsSince`. Persisted on `GameSettings.worldTick`, flushed on a 60-tick throttle and on clean exit. **One tick = 30 seconds**; the tick interval is a dev diagnostic and deliberately does not redefine it |
 | `lib/services/game_tick_service.dart` | Background timer (adjustable interval, re-entrancy guard, per-NPC bulkhead + 3-strike reset, repopulation, Fed bounties, NPC interest, multi-player attack check). Advances `GameClock` once per tick, before anything in the tick reads a deadline. **Returns early only on an empty SECTOR list** — an empty NPC roster must not skip the tick, or every colony in the galaxy goes dark. **Saves the universe unconditionally**: see the countdown lesson below |
 | `lib/services/game_event_log.dart` | Central categorized event bus (2000-entry ring + all-time counters, debugPrint mirror) |
@@ -637,10 +675,10 @@ Bundled assets (declared in `pubspec.yaml`):
 ## Known issues / technical debt
 
 - `core/theme.dart` (TWTheme) is unused — theme built inline in main.dart from ThemeService
-- `flutter analyze` is clean (0 issues); verify with `flutter analyze` + `flutter test` (1478 tests) before committing
+- `flutter analyze` is clean (0 issues); verify with `flutter analyze` + `flutter test` (1570 tests) before committing
 - Repeated UI patterns (cards, stat bars, pills) duplicated across screens → **A2 shared widget library**: `lib/widgets/shared/` ships `PanelCard`, `StatBar` (inline + stacked layouts), `HudPill` (radius/padding/font/icon overrides), `DataTableShell` (all density-aware via `UiScale.spacing()`). Adopted in `ship_status.dart` (5 panels), `port_trade_view.dart` (pills + trade table), `ship_status_summary.dart` (4 bars), `planet_screen.dart` (resource/defense bars), `faction_rankings_screen.dart` (stat pills). Screens whose cards use distinct visual families (radius-12 banded headers, padding-20 accent cards, ExpansionTile settings cards, hero/terminal styles) were audited and intentionally left as-is rather than forced.
 - No lint/format CI pipeline
-- Test coverage: 1478 tests across 135 files (unit + widget); generator/AI/economy/planet-model paths covered, UI screens thinly covered
+- Test coverage: 1570 tests across 148 files (unit + widget); generator/AI/economy/planet-model paths covered, UI screens thinly covered
 - **Avatar art is procedural, by decision — not a placeholder for art yet to be commissioned.** `avatar_portrait_painter.dart` orchestrates; the species live behind the `SpeciesArt` seam in `avatar_duran_art.dart` / `avatar_vinari_art.dart` / `avatar_terran_art.dart`. `player-avatar.md` §2 records why, and what was given up. Two things to hold onto: the species seam is where new anatomy goes, and `player-avatar.md` §6.4 explains why every visual change must be verified by **rendering PNG contact sheets and looking at them** — reading the code missed bugs that were obvious on screen. The painter's quality ceiling is a live risk; if it can't be raised, the migration is an art pack, and the seam means `AvatarCanvas` is the only file that changes. Custom uploads are deferred; `AvatarSource.custom` exists in the schema and falls back to the selected preset.
 - **Do not derive avatar skin from `factionColor()`.** An early build did, and it produced green Traders and red Duran. `AvatarPalette` owns skin/garment/eye/hair per species; `FactionPalette` owns the ring and backdrop only. `test/avatar_catalog_test.dart` asserts the two never collide and that the lore colour bands hold (Terrans warm, Duran never red, Vinari always bluish).
 - Avatar customisation is **per-axis, not reroll-only** — the appearance editor has six tabs of named options, per-axis reset, and per-axis locks. The per-axis swatch rows were originally removed because the design doc warned against a field grid before a real art set existed; that reasoning expired when procedural became the permanent art direction rather than a placeholder. Locks are the mitigation for the combinatorics risk: 14 axes produce far more combinations than anyone has visually reviewed, and a lock lets a player re-roll everything *except* the axes they have settled. **The customisation layer is complete** — see `player-avatar.md` §6.
@@ -1253,7 +1291,9 @@ Splitting the market card out of `planet_screen.dart` left `planet_sweep_test`'s
 - **Font customization** — font family/size picker with custom .ttf/.otf file loading
 - **Developer tools** — `DevProfiler` named-span profiling + `SystemResourcesWidget` overlay (FPS, CPU, memory, frame spikes)
 - **Galaxy map refactoring** — `CustomPainter`, `MinimapPainter`, and hit-test logic extracted into dedicated files
-- **Sector knowledge system** — `SectorKnowledge` model and `PlayerExplorationStorage` for discovery, visit tracking, bookmarks, and notes (foundation for Navigation Computer)
-- **Player exploration persistence** — visited sectors + timestamps persisted per player across sessions
+- **Galaxy map 3D view** — an orbit camera (`GalaxyCamera`) over the unchanged 2D layout: drag orbits, pinch/scroll zooms, Shift-drag pans, with a 2D/3D toggle beside the search field. Depth-sorted perspective nodes, a nebula wash and travelling warp motes; hit testing consumes the same projection map as the painter, so selection is unchanged by the tilt. The flat `InteractiveViewer` path is untouched and is the fallback
+- **Sector knowledge system** — `SectorKnowledge` + schema-v3 `PlayerExplorationStorage` + `SectorKnowledgeService`, now backing the Navigation Computer: per-player discovery/visit/scan stamps, game-tick intel freshness, last-seen intel snapshots, bookmarks, notes and multi-value tags. Legacy exploration files migrate on load
+- **Travelled routes, not teleports** — Move on the Galaxy Map now walks the plotted course through `TravelService`: one warp per hop, `EnergyService.warpCost` per hop (the old direct move charged nothing at all), and every sector entered is recorded in the pilot log, so `?` fills in along the way. The Sector screen is shown first and the hops play out one at a time (800ms apart) instead of landing before the transition finishes; each hop is rebased on the live player, and a course that is interrupted (somebody moved you, or energy ran out) stops and says where. `TravelMode.transwarp` exists as the one-jump alternative, priced at the route total, ready for a drive that does not exist yet
+- **Navigation & intel hub** — Navigation Computer in the Computer screen (chart overview, fog-aware search by id/name/note/tag/port/owner/hazard, nearest known port/emporium/owned port/unvisited/safe zone, route preview with energy and known-hostile warnings, recent jumps); Galaxy Map filters and bookmark/mission markers; Sector View log strip; Port Report bookmarks. `NavigationIntel` is pure, so the fog-of-war rule is tested without widgets
 - **Data-driven commodity system** — `CommodityConfig` + `CommodityRegistry` in `commodity.dart` replaces hardcoded 3-commodity model; non-overlapping split-point pricing guarantees profitable trades; dynamic port type strings support any number of commodities; UI dynamically iterates `CommodityRegistry.names`; editable ranges in Settings
 - **Planet system design** — `planets.md` documents full planet system: enhanced model, 10 planet types + atmospheres, homeworld NPC repopulation, invasion mechanics, image pools, 6-phase implementation plan

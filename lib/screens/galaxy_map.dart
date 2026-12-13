@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:cosmic_trader/core/faction_colors.dart';
@@ -6,16 +7,21 @@ import 'package:cosmic_trader/core/tw_layout.dart';
 import 'package:cosmic_trader/data/models/npc_ship.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
+import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
 import 'package:cosmic_trader/widgets/star_field.dart';
-import 'package:cosmic_trader/data/storage/player_exploration_storage.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
+import 'package:cosmic_trader/widgets/sector_knowledge/sector_knowledge_style.dart';
 // TODO: adjust this path to wherever you place galaxy_hit_test.dart in your
 // project. Following galaxymap_upgrade.md's proposed layout here:
 import 'package:cosmic_trader/widgets/galaxy_map/galaxy_hit_test.dart';
 // TODO: adjust these two paths to match wherever you place the extracted
 // painter files in your project.
+import 'package:cosmic_trader/widgets/galaxy_map/galaxy_camera.dart';
 import 'package:cosmic_trader/widgets/galaxy_map/minimap_painter.dart';
 import 'package:cosmic_trader/widgets/galaxy_map/galaxy_map_painter.dart';
+// Drop galaxy_map_extras.dart next to the other galaxy_map files.
+import 'package:cosmic_trader/widgets/galaxy_map/galaxy_map_extras.dart';
 
 class GalaxyMap extends StatefulWidget {
   final int currentSectorId;
@@ -76,8 +82,34 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
 
   // IMPROVEMENT: Added fog of war / exploration state
   Set<int> _visitedSectors = {};
+  Set<int> _discoveredSectors = {};
+
+  // Notes / bookmarks / route / camera animation
+  final SectorKnowledgeService _knowledge = SectorKnowledgeService.instance;
+  final Set<GalaxyFilter> _filters = {};
+  Set<int>? _visibleSectorIds;
+  List<int> _route = const [];
+  Offset? _pointerDownPos;
+  late final AnimationController _cameraController;
+  double _camFromScale = 1, _camToScale = 1;
+  Offset _camFromT = Offset.zero, _camToT = Offset.zero;
 
   static const int fedSpaceEnd = 9;
+
+  // ── 3D view ──────────────────────────────────────────────────────────
+  // The layout stays 2D; this camera only projects it. Every id-based
+  // behaviour (selection, filters, fog, routes) is untouched.
+  bool _is3D = false;
+  GalaxyCamera _camera3D = const GalaxyCamera();
+  Offset _lastFocalPoint = Offset.zero;
+  double _lastGestureScale = 1;
+  bool _gesturePan = false;
+
+  /// Pointer currently dragging the camera with a secondary/middle mouse
+  /// button. The scale recogniser only claims the primary button, so this is
+  /// how a mouse pans without holding Shift.
+  int? _panPointer;
+  Offset _lastPanPoint = Offset.zero;
 
   @override
   void initState() {
@@ -93,6 +125,12 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
       duration: const Duration(milliseconds: 1500),
     )..repeat();
 
+    _cameraController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 550),
+    )..addListener(_onCameraTick);
+    _knowledge.addListener(_onKnowledgeChanged);
+
     // IMPROVEMENT: Initialize visited sectors (mock exploration for demo)
     _visitedSectors = {widget.currentSectorId};
 
@@ -105,23 +143,26 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
     return _sectorIndex[id] ?? _sectors.first;
   }
 
-  Future<void> _markVisited(int sectorId) async {
-    final isNewlyDiscovered = !_visitedSectors.contains(sectorId);
-    if (isNewlyDiscovered) {
-      setState(() => _visitedSectors.add(sectorId));
-    }
-    // Fire-and-forget the disk write. Always stamp the timestamp, even on
-    // revisits, so "Last Visited" reflects the most recent time the player
-    // was actually in this sector.
-    PlayerExplorationStorage.instance
-      ..setActivePlayer(widget.playerId)
-      ..markVisited(sectorId);
+  /// Records that the pilot is in [sectorId], with a live intel snapshot.
+  ///
+  /// Knowledge is written by the shell on every sector change; this screen
+  /// only mirrors that. Keeping a second writer here is what produced
+  /// double-counted visits in the first place, so the map reads and never
+  /// marks.
+  void _refreshCurrentSectorKnowledge() {
+    _visitedSectors = {..._knowledge.visitedSectors, widget.currentSectorId};
+    _discoveredSectors = {
+      for (final k in _knowledge.entries)
+        if (k.discovered) k.sectorId,
+    };
   }
 
   @override
   void dispose() {
     _starAnimController.dispose();
     _pulseController.dispose(); // IMPROVEMENT: Dispose pulse controller
+    _knowledge.removeListener(_onKnowledgeChanged);
+    _cameraController.dispose();
     _searchController.dispose();
     _transformationController.dispose();
     super.dispose();
@@ -132,7 +173,7 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
     super.didUpdateWidget(oldWidget);
     if (widget.currentSectorId != oldWidget.currentSectorId) {
       _lastCenteredSectorId = null; // force re-center
-      _markVisited(widget.currentSectorId);
+      _refreshCurrentSectorKnowledge();
       _centerOnCurrentSector();
     }
   }
@@ -142,23 +183,16 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
       _lastCenteredSectorId = null;
       return;
     }
-    _centerOnSector(widget.currentSectorId);
+    _centerOnSector(widget.currentSectorId, animate: false);
   }
 
   Future<void> _loadSectors() async {
     try {
-      // 1. Load persisted exploration data from disk (scoped to this
-      // player — storage review H2).
-      PlayerExplorationStorage.instance.setActivePlayer(widget.playerId);
-      await PlayerExplorationStorage.instance.load();
-      _visitedSectors = Set.from(PlayerExplorationStorage.instance.visited);
+      // 1. Load persisted knowledge from disk (scoped to this player).
+      await _knowledge.attach(widget.playerId);
+      _refreshCurrentSectorKnowledge();
 
-      // 2. Ensure the sector we are currently in is marked visited
-      _visitedSectors.add(widget.currentSectorId);
-      await PlayerExplorationStorage.instance
-          .markVisited(widget.currentSectorId);
-
-      // 3. Load universe (your existing code)
+      // 2. Load universe.
       await UniverseStorage.instance.ensureUniverse();
       final sectors = await UniverseStorage.instance.loadUniverse();
       if (!mounted) return;
@@ -168,6 +202,7 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
         _loading = false;
         _nodePositions = {};
         _lastCanvasSize = null;
+        _recomputeVisibleSectors();
       });
     } catch (e) {
       if (!mounted) return;
@@ -327,13 +362,277 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
     _layoutInProgress = false;
   }
 
-  void _centerOnSector(int sectorId) {
+  /// Centers the camera on a sector. Keeps the current zoom unless [scale]
+  /// is given, and glides there unless [animate] is false.
+  void _centerOnSector(int sectorId, {bool animate = true, double? scale}) {
     final pos = _nodePositions[sectorId];
     if (pos == null || _lastCanvasSize == null) return;
     final size = _lastCanvasSize!;
-    final offset = Offset(size.width / 2 - pos.dx, size.height / 2 - pos.dy);
-    _transformationController.value =
-        Matrix4.translationValues(offset.dx, offset.dy, 0);
+
+    if (_is3D) {
+      if (scale != null) {
+        _camera3D = _camera3D.copyWith(
+          zoom: scale.clamp(GalaxyCamera.minZoom, GalaxyCamera.maxZoom),
+        );
+      }
+      // No setState: the map repaints from the pulse animation every frame,
+      // and the camera is read there. A 3D jump has no InteractiveViewer
+      // matrix to animate, so the next frame is the animation.
+      final base = _camera3D.copyWith(pan: Offset.zero).project(
+            pos,
+            canvasSize: size,
+            z: _depthFor(sectorId, size),
+          );
+      _camera3D = _camera3D.copyWith(
+        pan: Offset(size.width / 2, size.height / 2) - base.screen,
+      );
+      return;
+    }
+
+    final m = _transformationController.value;
+    final s = scale ?? m.getMaxScaleOnAxis();
+    final target =
+        Offset(size.width / 2 - pos.dx * s, size.height / 2 - pos.dy * s);
+
+    if (!animate) {
+      _cameraController.stop();
+      _transformationController.value = Matrix4.diagonal3Values(s, s, 1)
+        ..setTranslationRaw(target.dx, target.dy, 0);
+      return;
+    }
+    _camFromScale = m.getMaxScaleOnAxis();
+    _camFromT = Offset(m.storage[12], m.storage[13]);
+    _camToScale = s;
+    _camToT = target;
+    _cameraController.forward(from: 0);
+  }
+
+  void _onCameraTick() {
+    final t = Curves.easeInOutCubic.transform(_cameraController.value);
+    final s = _camFromScale + (_camToScale - _camFromScale) * t;
+    final o = Offset.lerp(_camFromT, _camToT, t)!;
+    _transformationController.value = Matrix4.diagonal3Values(s, s, 1)
+      ..setTranslationRaw(o.dx, o.dy, 0);
+  }
+
+  void _onKnowledgeChanged() {
+    if (!mounted) return;
+    setState(() {
+      _refreshCurrentSectorKnowledge();
+      _recomputeVisibleSectors();
+    });
+  }
+
+  // ── 3D projection ───────────────────────────────────────────────────
+
+  /// A small, stable lift out of the map plane, in world pixels.
+  ///
+  /// Decorative only: it makes the tilted disc read as a cloud rather than a
+  /// sheet, and it deliberately does not change warp adjacency or the 2D
+  /// layout. Deterministic from the sector id so the galaxy does not shimmer
+  /// between frames or reshuffle between launches.
+  double _depthFor(int id, Size size) {
+    // 16% of the short side: enough that near and far sectors visibly differ
+    // in size and the stems are legible when the disc is tilted, small enough
+    // that warp adjacency is still readable.
+    final amp = min(size.width, size.height) * 0.16;
+    var h = (id * 2654435761) & 0x7fffffff;
+    h = ((h ^ (h >> 13)) * 1274126177) & 0x7fffffff;
+    final unit = (h % 1000) / 1000.0;
+    return (unit * 2 - 1) * amp;
+  }
+
+  /// Projects every laid-out sector through [camera].
+  ///
+  /// The painter and the hit tester both consume this map, so the thing drawn
+  /// and the thing tapped are the same point by construction.
+  Map<int, GalaxyProjection> _projectAll(Size size, {GalaxyCamera? camera}) {
+    final cam = camera ?? _camera3D;
+    return {
+      for (final id in _nodePositions.keys)
+        id: cam.project(
+          _nodePositions[id]!,
+          canvasSize: size,
+          z: _depthFor(id, size),
+        ),
+    };
+  }
+
+  void _toggle3D() {
+    setState(() {
+      _is3D = !_is3D;
+      if (_is3D) {
+        _camera3D = const GalaxyCamera();
+        _fit3DToContent();
+      }
+    });
+  }
+
+  /// Frames the whole local map in the viewport.
+  ///
+  /// Without this, a tilted disc can put sectors off every edge at once and
+  /// there is no drag that brings them all back. Called on entering 3D and by
+  /// Reset View, which is the way out of any camera state.
+  void _fit3DToContent() {
+    final size = _lastCanvasSize;
+    if (size == null || _nodePositions.isEmpty) return;
+    final base = _camera3D.copyWith(pan: Offset.zero, zoom: 1);
+    var minX = double.infinity, maxX = double.negativeInfinity;
+    var minY = double.infinity, maxY = double.negativeInfinity;
+    for (final id in _nodePositions.keys) {
+      final p = base.project(
+        _nodePositions[id]!,
+        canvasSize: size,
+        z: _depthFor(id, size),
+      );
+      minX = min(minX, p.screen.dx);
+      maxX = max(maxX, p.screen.dx);
+      minY = min(minY, p.screen.dy);
+      maxY = max(maxY, p.screen.dy);
+    }
+    _camera3D = _camera3D.fitTo(
+      Rect.fromLTRB(minX, minY, maxX, maxY),
+      canvasSize: size,
+    );
+  }
+
+  /// Reset view: in 3D it returns to the default orbit and reframes, because
+  /// "reset" there means the camera, not just the pan.
+  void _resetView() {
+    if (_is3D) {
+      _camera3D = const GalaxyCamera();
+      _fit3DToContent();
+      return;
+    }
+    _centerOnSector(widget.currentSectorId, scale: 1);
+  }
+
+  void _on3DScaleStart(ScaleStartDetails details) {
+    _lastFocalPoint = details.localFocalPoint;
+    _lastGestureScale = 1.0;
+    _gesturePan = HardwareKeyboard.instance.isShiftPressed;
+  }
+
+  /// One finger orbits, two fingers pinch/pan, Shift-drag pans.
+  ///
+  /// Deliberately no `setState`: the map is inside the pulse `AnimatedBuilder`
+  /// and repaints every frame, so the camera is read on the next frame without
+  /// rebuilding the whole screen (a setState here would rebuild the search
+  /// bar, minimap and legend at pointer rate).
+  void _on3DScaleUpdate(ScaleUpdateDetails details) {
+    final delta = details.localFocalPoint - _lastFocalPoint;
+    _lastFocalPoint = details.localFocalPoint;
+    if (details.pointerCount >= 2) {
+      final factor =
+          _lastGestureScale <= 0 ? 1.0 : details.scale / _lastGestureScale;
+      _lastGestureScale = details.scale;
+      _camera3D = _camera3D.zoomBy(factor).panBy(delta);
+    } else if (_gesturePan) {
+      _camera3D = _camera3D.panBy(delta);
+    } else {
+      _camera3D = _camera3D.orbit(dx: delta.dx, dy: delta.dy);
+    }
+  }
+
+  void _on3DPointerSignal(PointerSignalEvent event) {
+    if (event is PointerScrollEvent) {
+      _camera3D = _camera3D.zoomBy(event.scrollDelta.dy > 0 ? 0.92 : 1.08);
+    }
+  }
+
+  void _on3DPointerDown(PointerDownEvent event) {
+    const panButtons = kSecondaryMouseButton | kMiddleMouseButton;
+    if (event.kind == PointerDeviceKind.mouse &&
+        event.buttons & panButtons != 0) {
+      _panPointer = event.pointer;
+      _lastPanPoint = event.localPosition;
+    }
+  }
+
+  void _on3DPointerMove(PointerMoveEvent event) {
+    if (_panPointer != event.pointer) return;
+    _camera3D = _camera3D.panBy(event.localPosition - _lastPanPoint);
+    _lastPanPoint = event.localPosition;
+  }
+
+  void _on3DPointerUp(PointerEvent event) {
+    if (_panPointer == event.pointer) _panPointer = null;
+  }
+
+  /// Route to show: only while its destination is selected and the player
+  /// hasn't moved since it was plotted.
+  List<int> get _activeRoute => (_route.length > 1 &&
+          _route.last == _selectedSectorId &&
+          _route.first == widget.currentSectorId)
+      ? _route
+      : const [];
+
+  void _plotCourse(int targetId) {
+    final path =
+        GalaxyRoute.find(_sectorIndex, widget.currentSectorId, targetId);
+    setState(() => _route = path);
+    if (path.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('No known route to that sector.')),
+      );
+    }
+  }
+
+  Future<void> _openBookmarks() async {
+    final id = await showBookmarksSheet(
+      context,
+      sectorIndex: _sectorIndex,
+      currentSectorId: widget.currentSectorId,
+      knowledge: _knowledge.all,
+    );
+    if (id == null || !mounted) return;
+    setState(() => _selectedSectorId = id);
+    if (_nodePositions.containsKey(id)) {
+      _centerOnSector(id);
+    } else {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('Sector #$id is outside the local map view.')),
+      );
+    }
+  }
+
+  /// Bookmark + Plot course buttons and the sector log card.
+  Widget _sectorActions(Sector sector) {
+    final isHere = sector.id == widget.currentSectorId;
+    final routing = _activeRoute.isNotEmpty;
+    final bookmarked = _knowledge.isBookmarked(sector.id);
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: () => _knowledge.toggleBookmark(sector.id),
+                icon: Icon(bookmarked ? Icons.bookmark : Icons.bookmark_border),
+                label: Text(bookmarked ? 'Bookmarked' : 'Bookmark'),
+              ),
+            ),
+            const SizedBox(width: 8),
+            Expanded(
+              child: OutlinedButton.icon(
+                onPressed: isHere ? null : () => _plotCourse(sector.id),
+                icon: const Icon(Icons.route),
+                label: Text(routing
+                    ? '${_activeRoute.length - 1} jump${_activeRoute.length == 2 ? '' : 's'}'
+                    : 'Plot course'),
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: 16),
+        SectorKnowledgeCard(
+          key: ValueKey(sector.id),
+          sectorId: sector.id,
+          sectorName: _visitedSectors.contains(sector.id) ? sector.name : null,
+        ),
+      ],
+    );
   }
 
   @override
@@ -416,82 +715,175 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
   Widget _searchBar() {
     return Padding(
       padding: const EdgeInsets.all(16),
-      child: Row(
+      child: Column(
         children: [
-          Expanded(
-            child: TextField(
-              controller: _searchController,
-              decoration: InputDecoration(
-                hintText: 'Search sectors...',
-                prefixIcon: const Icon(Icons.search_rounded),
-                suffixIcon: _searchQuery.isNotEmpty
-                    ? Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (_searchResults.length > 1) ...[
-                            IconButton(
-                              icon:
-                                  const Icon(Icons.keyboard_arrow_up, size: 20),
-                              onPressed: () {
-                                _searchResultIndex = (_searchResultIndex - 1)
-                                    .clamp(0, _searchResults.length - 1);
-                                _navigateToSearchResult();
-                              },
-                            ),
-                            IconButton(
-                              icon: const Icon(Icons.keyboard_arrow_down,
-                                  size: 20),
-                              onPressed: () {
-                                _searchResultIndex = (_searchResultIndex + 1)
-                                    .clamp(0, _searchResults.length - 1);
-                                _navigateToSearchResult();
-                              },
-                            ),
-                          ],
-                          IconButton(
-                            icon: const Icon(Icons.clear_rounded),
-                            onPressed: () {
-                              _searchController.clear();
-                              _updateSearch('');
-                            },
-                          ),
-                        ],
-                      )
-                    : null,
-                border: OutlineInputBorder(
-                  borderRadius: BorderRadius.circular(12),
+          Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: _searchController,
+                  decoration: InputDecoration(
+                    hintText: 'Search sectors...',
+                    prefixIcon: const Icon(Icons.search_rounded),
+                    suffixIcon: _searchQuery.isNotEmpty
+                        ? Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              if (_searchResults.length > 1) ...[
+                                IconButton(
+                                  icon: const Icon(Icons.keyboard_arrow_up,
+                                      size: 20),
+                                  onPressed: () {
+                                    _searchResultIndex = (_searchResultIndex -
+                                            1)
+                                        .clamp(0, _searchResults.length - 1);
+                                    _navigateToSearchResult();
+                                  },
+                                ),
+                                IconButton(
+                                  icon: const Icon(Icons.keyboard_arrow_down,
+                                      size: 20),
+                                  onPressed: () {
+                                    _searchResultIndex = (_searchResultIndex +
+                                            1)
+                                        .clamp(0, _searchResults.length - 1);
+                                    _navigateToSearchResult();
+                                  },
+                                ),
+                              ],
+                              IconButton(
+                                icon: const Icon(Icons.clear_rounded),
+                                onPressed: () {
+                                  _searchController.clear();
+                                  _updateSearch('');
+                                },
+                              ),
+                            ],
+                          )
+                        : null,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                  ),
+                  onChanged: _updateSearch,
                 ),
               ),
-              onChanged: _updateSearch,
-            ),
+              const SizedBox(width: 4),
+              IconButton(
+                visualDensity: VisualDensity.compact,
+                icon: Icon(
+                  _is3D
+                      ? Icons.threed_rotation_rounded
+                      : Icons.view_in_ar_rounded,
+                  color: _is3D ? Theme.of(context).colorScheme.primary : null,
+                ),
+                onPressed: _toggle3D,
+                tooltip: _is3D ? 'Switch to 2D map' : 'Switch to 3D view',
+              ),
+              const SizedBox(width: 4),
+              IconButton(
+                icon: Icon(
+                    _showForceLayout ? Icons.auto_awesome : Icons.grid_view),
+                onPressed: () {
+                  setState(() {
+                    _showForceLayout = !_showForceLayout;
+                    _lastCanvasSize = null; // force recompute
+                  });
+                },
+                tooltip: 'Toggle layout',
+              ),
+              IconButton(
+                icon: const Icon(Icons.restore),
+                onPressed: _resetView,
+                tooltip: 'Reset view',
+              ),
+              ListenableBuilder(
+                listenable: _knowledge,
+                builder: (context, _) {
+                  final n = _knowledge.bookmarkedSectors.length;
+                  return IconButton(
+                    icon: Badge(
+                      isLabelVisible: n > 0,
+                      label: Text('$n'),
+                      child: const Icon(Icons.bookmarks_rounded),
+                    ),
+                    onPressed: _openBookmarks,
+                    tooltip: 'Bookmarks & notes',
+                  );
+                },
+              ),
+              IconButton(
+                icon: Icon(_showStarfield
+                    ? Icons.stars_rounded
+                    : Icons.stars_outlined),
+                onPressed: () =>
+                    setState(() => _showStarfield = !_showStarfield),
+                tooltip: 'Toggle starfield',
+              ),
+            ],
           ),
-          const SizedBox(width: 8),
-          IconButton(
-            icon: Icon(_showForceLayout ? Icons.auto_awesome : Icons.grid_view),
-            onPressed: () {
-              setState(() {
-                _showForceLayout = !_showForceLayout;
-                _lastCanvasSize = null; // force recompute
-              });
-            },
-            tooltip: 'Toggle layout',
-          ),
-          IconButton(
-            icon: const Icon(Icons.restore),
-            onPressed: () {
-              _transformationController.value = Matrix4.identity();
-            },
-            tooltip: 'Reset view',
-          ),
-          IconButton(
-            icon: Icon(
-                _showStarfield ? Icons.stars_rounded : Icons.stars_outlined),
-            onPressed: () => setState(() => _showStarfield = !_showStarfield),
-            tooltip: 'Toggle starfield',
-          ),
+          const SizedBox(height: 8),
+          _filterChips(),
         ],
       ),
     );
+  }
+
+  /// Map filters. They only ever *hide things the player already knows*, so
+  /// `ports`/`hazards`/`owned` never match an unvisited sector: a filter that
+  /// revealed which unexplored sector holds a port would be a fog-of-war leak
+  /// wearing a convenience's clothes.
+  Widget _filterChips() {
+    return SizedBox(
+      height: 34,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        children: [
+          for (final f in GalaxyFilter.values)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: FilterChip(
+                label: Text(f.label, style: const TextStyle(fontSize: 11)),
+                avatar: Icon(f.icon, size: 14),
+                selected: _filters.contains(f),
+                visualDensity: VisualDensity.compact,
+                onSelected: (on) => setState(() {
+                  if (on) {
+                    _filters.add(f);
+                  } else {
+                    _filters.remove(f);
+                  }
+                  _recomputeVisibleSectors();
+                }),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
+  bool _matchesFilters(Sector s) {
+    if (_filters.isEmpty) return true;
+    final k = _knowledge[s.id];
+    for (final f in _filters) {
+      if (galaxyFilterMatches(f, s, k)) return true;
+    }
+    return false;
+  }
+
+  /// Recomputes the dimmed-node set once per change.
+  ///
+  /// The painter sits under the pulse `AnimatedBuilder`, so anything computed
+  /// inline there runs at 60fps; matching every sector against every active
+  /// filter on each frame is pure waste for a value that only changes when a
+  /// filter, the universe or the log does.
+  void _recomputeVisibleSectors() {
+    _visibleSectorIds = _filters.isEmpty
+        ? null
+        : {
+            for (final s in _sectors)
+              if (_matchesFilters(s)) s.id,
+          };
   }
 
   // IMPROVEMENT: Search Navigation Logic
@@ -501,10 +893,15 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
       _searchResults = [];
       _searchResultIndex = 0;
     } else {
+      final q = query.toLowerCase();
       _searchResults = _sectors
           .where((s) =>
-              s.name.toLowerCase().contains(query.toLowerCase()) ||
-              s.id.toString().contains(query))
+              _nodePositions.containsKey(s.id) &&
+              (s.id.toString().contains(query) ||
+                  // names only searchable once visited (fog of war)
+                  (_visitedSectors.contains(s.id) &&
+                      s.name.toLowerCase().contains(q)) ||
+                  _knowledgeMatches(s.id, q)))
           .toList();
       _searchResultIndex = 0;
       if (_searchResults.isNotEmpty) {
@@ -512,6 +909,15 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
       }
     }
     setState(() {});
+  }
+
+  /// Notes and tags are the player's own writing, so they are searchable even
+  /// for a sector they have only marked from the map.
+  bool _knowledgeMatches(int sectorId, String lowerQuery) {
+    final k = _knowledge[sectorId];
+    if (k == null) return false;
+    return k.notes.toLowerCase().contains(lowerQuery) ||
+        k.tags.any((t) => t.label.toLowerCase().contains(lowerQuery));
   }
 
   void _navigateToSearchResult() {
@@ -530,9 +936,7 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
     return LayoutBuilder(
       builder: (context, constraints) {
         final cs = Theme.of(context).colorScheme;
-        final canvasW = constraints.maxWidth;
-        final canvasH = constraints.maxHeight;
-        final canvasSize = Size(canvasW, canvasH);
+        final canvasSize = Size(constraints.maxWidth, constraints.maxHeight);
 
         _ensurePositions(canvasSize);
 
@@ -550,54 +954,36 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
                   ),
                 ),
               ),
-            Focus(
-              autofocus: true,
-              onKeyEvent: _onMapKeyEvent,
-              child: InteractiveViewer(
-                boundaryMargin: const EdgeInsets.all(500),
-                transformationController: _transformationController,
-                minScale: 0.1,
-                maxScale: 5.0,
-                child: SizedBox(
-                  key: _canvasKey,
-                  width: canvasW,
-                  height: canvasH,
-                  child: AnimatedBuilder(
-                    animation: _pulseController,
-                    builder: (context, child) {
-                      return CustomPaint(
-                        size: canvasSize,
-                        painter: GalaxyMapPainter(
-                          sectors: _sectors,
-                          positions: _nodePositions,
-                          localSectorIds: _localSectorIds,
-                          selectedSectorId: _selectedSectorId,
-                          currentSectorId: widget.currentSectorId,
-                          searchQuery: _searchQuery,
-                          colors: cs,
-                          nodeRadius: _scaledNodeRadius,
-                          npcs: widget.npcs,
-                          pulseValue: _pulseController.value,
-                          visitedSectors: _visitedSectors,
-                          fedSpaceEnd: fedSpaceEnd,
-                        ),
-                      );
-                    },
+            Positioned.fill(
+              child: _is3D
+                  ? _build3DMap(canvasSize, cs)
+                  : _build2DMap(canvasSize, cs),
+            ),
+            if (_is3D)
+              Positioned(
+                left: 16,
+                top: 16,
+                child: IgnorePointer(
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                    decoration: BoxDecoration(
+                      color: cs.surface.withValues(alpha: 0.8),
+                      borderRadius: BorderRadius.circular(8),
+                      border:
+                          Border.all(color: cs.outline.withValues(alpha: 0.2)),
+                    ),
+                    child: Text(
+                      'Drag to orbit · Scroll/pinch to zoom · '
+                      'Shift-drag or right-drag to pan',
+                      style: TextStyle(
+                        fontSize: 10,
+                        color: cs.onSurface.withValues(alpha: 0.6),
+                      ),
+                    ),
                   ),
                 ),
               ),
-            ),
-            Positioned.fill(
-              child: Listener(
-                behavior: HitTestBehavior.translucent,
-                // NOTE: `event.localPosition` here is relative to this
-                // Listener itself, which sits as a sibling of
-                // InteractiveViewer in the Stack — i.e. viewport space,
-                // untouched by the pan/zoom transform. _handleTap converts
-                // that into canvas-content space itself.
-                onPointerUp: (event) => _handleTap(event.localPosition),
-              ),
-            ),
             // IMPROVEMENT: Minimap Overlay
             if (_lastCanvasSize != null && _nodePositions.isNotEmpty)
               Positioned(
@@ -612,15 +998,23 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
                     border:
                         Border.all(color: cs.outline.withValues(alpha: 0.3)),
                   ),
-                  child: CustomPaint(
-                    painter: MinimapPainter(
-                      positions: _nodePositions,
-                      localSectorIds: _localSectorIds,
-                      currentSectorId: widget.currentSectorId,
-                      selectedSectorId: _selectedSectorId,
-                      viewportTransform: _transformationController.value,
-                      canvasSize: _lastCanvasSize!,
-                      colors: cs,
+                  child: ListenableBuilder(
+                    listenable: _transformationController,
+                    builder: (context, _) => CustomPaint(
+                      painter: MinimapPainter(
+                        positions: _nodePositions,
+                        localSectorIds: _localSectorIds,
+                        currentSectorId: widget.currentSectorId,
+                        selectedSectorId: _selectedSectorId,
+                        viewportTransform: _transformationController.value,
+                        canvasSize: _lastCanvasSize!,
+                        colors: cs,
+                        // In 3D the minimap is a top-down overview, not a
+                        // viewport rectangle: the camera is an orbit, so a
+                        // rect of the 2D pan matrix would describe a view
+                        // that no longer exists.
+                        showViewport: !_is3D,
+                      ),
                     ),
                   ),
                 ),
@@ -646,10 +1040,14 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
                             fontWeight: FontWeight.bold,
                             color: cs.onSurface.withValues(alpha: 0.6))),
                     const SizedBox(height: 6),
-                    _legendItem(cs.tertiary, 'Current Sector'),
+                    _legendItem(const Color(0xFFFFC107), 'Current Sector'),
                     _legendItem(cs.primary, 'FedSpace'),
                     _legendItem(
-                        cs.onSurface.withValues(alpha: 0.4), 'Unexplored'),
+                        cs.onSurface.withValues(alpha: 0.4), 'Uncharted'),
+                    _legendItem(
+                        cs.onSurface.withValues(alpha: 0.55), 'Discovered'),
+                    _legendItem(const Color(0xFFFFC107), '⚑ Bookmarked'),
+                    _legendItem(SectorTag.mission.color, '⚑ Mission'),
                     _legendItem(Colors.greenAccent, '◆ Port'),
                     _legendItem(Colors.brown, '● Planet'),
                     _legendItem(factionColor(FactionClass.trader), '● Trader'),
@@ -663,6 +1061,146 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
           ],
         );
       },
+    );
+  }
+
+  Widget _build2DMap(Size canvasSize, ColorScheme cs) {
+    return Stack(
+      children: [
+        Focus(
+          autofocus: true,
+          onKeyEvent: _onMapKeyEvent,
+          child: InteractiveViewer(
+            boundaryMargin: const EdgeInsets.all(500),
+            transformationController: _transformationController,
+            minScale: 0.1,
+            maxScale: 5.0,
+            child: SizedBox(
+              key: _canvasKey,
+              width: canvasSize.width,
+              height: canvasSize.height,
+              child: AnimatedBuilder(
+                animation: _pulseController,
+                builder: (context, child) => _paintStack(canvasSize, cs, null),
+              ),
+            ),
+          ),
+        ),
+        Positioned.fill(
+          child: Listener(
+            behavior: HitTestBehavior.translucent,
+            // NOTE: `event.localPosition` here is relative to this
+            // Listener itself, which sits beside the InteractiveViewer in
+            // an inner Stack -- i.e. viewport space, untouched by the
+            // pan/zoom transform. _handleTap converts that into
+            // canvas-content space itself.
+            onPointerDown: (e) {
+              _pointerDownPos = e.localPosition;
+              _cameraController.stop(); // let the user take over
+            },
+            onPointerCancel: (_) => _pointerDownPos = null,
+            onPointerUp: (e) {
+              final down = _pointerDownPos;
+              _pointerDownPos = null;
+              // Only a tap if the pointer barely moved (not a pan).
+              if (down != null && (e.localPosition - down).distance < 8) {
+                _handleTap(e.localPosition);
+              }
+            },
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _build3DMap(Size canvasSize, ColorScheme cs) {
+    // Clipped on purpose: the projector can place a far sector outside the
+    // viewport, and without this the lanes paint over the navigation rail and
+    // the side panel. The 2D path gets the same guarantee from
+    // InteractiveViewer's default clip.
+    return ClipRect(
+      key: const ValueKey('galaxy-3d-clip'),
+      child: Focus(
+        autofocus: true,
+        onKeyEvent: _onMapKeyEvent,
+        child: Listener(
+          onPointerSignal: _on3DPointerSignal,
+          onPointerDown: _on3DPointerDown,
+          onPointerMove: _on3DPointerMove,
+          onPointerUp: _on3DPointerUp,
+          onPointerCancel: _on3DPointerUp,
+          child: GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onScaleStart: _on3DScaleStart,
+            onScaleUpdate: _on3DScaleUpdate,
+            onTapUp: (details) => _handleTap(details.localPosition),
+            child: AnimatedBuilder(
+              animation: _pulseController,
+              builder: (context, child) {
+                final projections = _projectAll(canvasSize);
+                return _paintStack(canvasSize, cs, projections);
+              },
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// Both painters for one frame.
+  ///
+  /// [projections] is null in the flat view, which keeps the original 2D
+  /// draw exactly as it was; in 3D both painters (and the hit tester) consume
+  /// the same projected map, so markers, routes and taps cannot disagree with
+  /// what was drawn.
+  Widget _paintStack(
+    Size canvasSize,
+    ColorScheme cs,
+    Map<int, GalaxyProjection>? projections,
+  ) {
+    return Stack(
+      children: [
+        CustomPaint(
+          size: canvasSize,
+          painter: GalaxyMapPainter(
+            sectors: _sectors,
+            positions: _nodePositions,
+            projections: projections,
+            // Only in 3D: the flat canvas is itself what pans, and the
+            // nebula is painted into it.
+            camera: projections == null ? null : _camera3D,
+            localSectorIds: _localSectorIds,
+            selectedSectorId: _selectedSectorId,
+            currentSectorId: widget.currentSectorId,
+            searchQuery: _searchQuery,
+            colors: cs,
+            nodeRadius: _scaledNodeRadius,
+            npcs: widget.npcs,
+            pulseValue: _pulseController.value,
+            visitedSectors: _visitedSectors,
+            discoveredSectors: _discoveredSectors,
+            fedSpaceEnd: fedSpaceEnd,
+            visibleSectorIds: _visibleSectorIds,
+          ),
+        ),
+        IgnorePointer(
+          child: CustomPaint(
+            size: canvasSize,
+            painter: GalaxyOverlayPainter(
+              positions: _nodePositions,
+              projections: projections,
+              sectors: _sectorIndex,
+              knowledge: _knowledge.all,
+              route: _activeRoute,
+              currentSectorId: widget.currentSectorId,
+              fedSpaceEnd: fedSpaceEnd,
+              nodeRadius: _scaledNodeRadius,
+              t: _pulseController.value,
+              colors: cs,
+            ),
+          ),
+        ),
+      ],
     );
   }
 
@@ -689,6 +1227,27 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
       return KeyEventResult.ignored;
     }
     const step = 30.0;
+    if (_is3D) {
+      // Arrows orbit the camera; the pulse animation repaints it.
+      switch (event.logicalKey) {
+        case LogicalKeyboardKey.arrowUp:
+          _camera3D = _camera3D.orbit(dx: 0, dy: -step);
+        case LogicalKeyboardKey.arrowDown:
+          _camera3D = _camera3D.orbit(dx: 0, dy: step);
+        case LogicalKeyboardKey.arrowLeft:
+          _camera3D = _camera3D.orbit(dx: -step, dy: 0);
+        case LogicalKeyboardKey.arrowRight:
+          _camera3D = _camera3D.orbit(dx: step, dy: 0);
+        case LogicalKeyboardKey.equal:
+        case LogicalKeyboardKey.add:
+          _camera3D = _camera3D.zoomBy(1.1);
+        case LogicalKeyboardKey.minus:
+          _camera3D = _camera3D.zoomBy(0.9);
+        default:
+          return KeyEventResult.ignored;
+      }
+      return KeyEventResult.handled;
+    }
     Offset pan;
     switch (event.logicalKey) {
       case LogicalKeyboardKey.arrowUp:
@@ -718,10 +1277,34 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
   // transform ourselves to map it into canvas-content space, which is the
   // space _nodePositions live in.
   void _handleTap(Offset viewportPosition) {
+    if (_is3D) {
+      final size = _lastCanvasSize;
+      if (size == null) return;
+      // The 3D layer has no InteractiveViewer transform, so the tap is
+      // already in the space the projection produces. Both come from the same
+      // map, which is why a tap cannot land on a different node than the one
+      // drawn under it.
+      final projected = _projectAll(size);
+      final hitTester = GalaxyHitTester(
+        nodeRadius: max(_scaledNodeRadius * _camera3D.zoom + 4, 18),
+      );
+      final hitSectorId = hitTester.hitTest(
+        canvasPosition: viewportPosition,
+        sectorPositions: {
+          for (final e in projected.entries) e.key: e.value.screen,
+        },
+      );
+      setState(() => _selectedSectorId = hitSectorId);
+      return;
+    }
+
     final inverse = Matrix4.inverted(_transformationController.value);
     final canvasPos = MatrixUtils.transformPoint(inverse, viewportPosition);
 
-    final hitTester = GalaxyHitTester(nodeRadius: _scaledNodeRadius + 4);
+    final scale = _transformationController.value.getMaxScaleOnAxis();
+    // At least ~18 screen px of tolerance, whatever the zoom.
+    final hitTester =
+        GalaxyHitTester(nodeRadius: max(_scaledNodeRadius + 4, 18 / scale));
     final hitSectorId = hitTester.hitTest(
       canvasPosition: canvasPos,
       sectorPositions: _nodePositions,
@@ -739,6 +1322,21 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
   // actually flown to yet. Deliberately withholds name/ports/planets/NPCs —
   // only what's visible from the outside (id, and that it connects here)
   // should ever be shown for an unvisited sector.
+  /// Label for a move control, carrying the plotted course when there is one.
+  ///
+  /// The course is only "active" while it still starts where the pilot is and
+  /// ends at the selected sector, so this cannot advertise jumps for a route
+  /// the pilot has already left.
+  String _travelLabel(Sector sector) {
+    if (sector.id == widget.currentSectorId) return 'You are here';
+    final route = _activeRoute;
+    if (route.length > 1 && route.last == sector.id) {
+      final jumps = route.length - 1;
+      return 'Travel · $jumps jump${jumps == 1 ? '' : 's'}';
+    }
+    return 'Move to Sector #${sector.id}';
+  }
+
   Widget _unknownSectorPanel(Sector sector) {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
@@ -786,12 +1384,16 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
             ),
           ),
           const SizedBox(height: 16),
+          _sectorActions(sector),
+          const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: () => widget.onSectorSelected?.call(sector.id),
+              onPressed: sector.id == widget.currentSectorId
+                  ? null
+                  : () => widget.onSectorSelected?.call(sector.id),
               icon: const Icon(Icons.navigation_rounded),
-              label: Text('Move to Sector #${sector.id}'),
+              label: Text(_travelLabel(sector)),
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 shape: RoundedRectangleBorder(
@@ -924,6 +1526,7 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
                   ...sector.warpRoutes.map((warpId) {
                     final targetSector = _sectorIndex[warpId] ?? sector;
                     final isFedTarget = targetSector.id <= fedSpaceEnd;
+                    final known = _visitedSectors.contains(warpId);
                     return Padding(
                       padding: const EdgeInsets.symmetric(vertical: 2),
                       child: InkWell(
@@ -954,17 +1557,17 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
                               const SizedBox(width: 4),
                               Expanded(
                                 child: Text(
-                                  targetSector.name,
+                                  known ? targetSector.name : 'Unexplored',
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
                                       color:
                                           cs.onSurface.withValues(alpha: 0.7)),
                                 ),
                               ),
-                              if (targetSector.hasPort)
+                              if (known && targetSector.hasPort)
                                 Icon(Icons.store,
                                     size: 14, color: Colors.greenAccent),
-                              if (targetSector.hasPlanet)
+                              if (known && targetSector.hasPlanet)
                                 Icon(Icons.public,
                                     size: 14, color: Colors.cyanAccent),
                             ],
@@ -978,12 +1581,16 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
             ),
           ),
           const SizedBox(height: 16),
+          _sectorActions(sector),
+          const SizedBox(height: 16),
           SizedBox(
             width: double.infinity,
             child: ElevatedButton.icon(
-              onPressed: () => widget.onSectorSelected?.call(sector.id),
+              onPressed: sector.id == widget.currentSectorId
+                  ? null
+                  : () => widget.onSectorSelected?.call(sector.id),
               icon: const Icon(Icons.navigation_rounded),
-              label: Text('Move to Sector #${sector.id}'),
+              label: Text(_travelLabel(sector)),
               style: ElevatedButton.styleFrom(
                 padding: const EdgeInsets.symmetric(vertical: 16),
                 shape: RoundedRectangleBorder(
@@ -1012,9 +1619,26 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
             Row(
               mainAxisAlignment: MainAxisAlignment.spaceBetween,
               children: [
-                Text(sector.name,
-                    style: theme.textTheme.titleMedium
-                        ?.copyWith(fontWeight: FontWeight.bold)),
+                Expanded(
+                  child: Text(sector.name,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.titleMedium
+                          ?.copyWith(fontWeight: FontWeight.bold)),
+                ),
+                IconButton(
+                  tooltip: _knowledge.isBookmarked(sector.id)
+                      ? 'Remove bookmark'
+                      : 'Bookmark',
+                  icon: Icon(
+                    _knowledge.isBookmarked(sector.id)
+                        ? Icons.bookmark
+                        : Icons.bookmark_border,
+                    color: _knowledge.isBookmarked(sector.id)
+                        ? const Color(0xFFFFC107)
+                        : null,
+                  ),
+                  onPressed: () => _knowledge.toggleBookmark(sector.id),
+                ),
                 IconButton(
                   icon: const Icon(Icons.close),
                   onPressed: () => setState(() => _selectedSectorId = null),
@@ -1031,9 +1655,11 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
             SizedBox(
               width: double.infinity,
               child: ElevatedButton.icon(
-                onPressed: () => widget.onSectorSelected?.call(sector.id),
+                onPressed: sector.id == widget.currentSectorId
+                    ? null
+                    : () => widget.onSectorSelected?.call(sector.id),
                 icon: const Icon(Icons.navigation_rounded, size: 18),
-                label: Text('Move to Sector #${sector.id}'),
+                label: Text(_travelLabel(sector)),
                 style: ElevatedButton.styleFrom(
                   padding: const EdgeInsets.symmetric(vertical: 12),
                   shape: RoundedRectangleBorder(

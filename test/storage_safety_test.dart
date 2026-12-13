@@ -1,14 +1,17 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:cosmic_trader/data/models/game_settings.dart';
 import 'package:cosmic_trader/data/models/player.dart';
+import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/data/storage/npc_storage.dart';
 import 'package:cosmic_trader/data/storage/player_exploration_storage.dart';
 import 'package:cosmic_trader/data/storage/player_storage.dart';
 import 'package:cosmic_trader/data/storage/settings_storage.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 
 // Storage review batch: corruption quarantine, write guards, id formats,
 // per-player exploration isolation, concurrent generation coalescing.
@@ -67,6 +70,7 @@ void main() {
   setUp(() async {
     await _cleanFiles(docs);
     PlayerExplorationStorage.resetForTest();
+    SectorKnowledgeService.instance.resetForTest();
   });
 
   group('corruption quarantine (C1)', () {
@@ -160,6 +164,71 @@ void main() {
       await store.load();
       store.setActivePlayer('pilot-1');
       expect(store.visited, {7});
+      expect(store.lastVisitedAt(7)!.millisecondsSinceEpoch, 1719999999999);
+    });
+
+    test('v2 per-player maps migrate into full knowledge records', () async {
+      await File('${docs.path}/player_exploration.json').writeAsString(
+          '{"players": {"pilot-2": {"lastVisited": {"4": 1719999999999}}}}');
+      final store = PlayerExplorationStorage.instance;
+      await store.load();
+      store.setActivePlayer('pilot-2');
+      final k = store.knowledgeFor(4)!;
+      expect(k.visited, isTrue);
+      expect(k.discovered, isTrue);
+      expect(k.visitCount, 1);
+      expect(k.lastVisited!.millisecondsSinceEpoch, 1719999999999);
+      // No game tick existed in that save, so freshness is honestly unknown.
+      expect(k.lastSeenTick, isNull);
+    });
+
+    test('bookmarks, notes, tags and tick stamps survive a reload', () async {
+      final store = PlayerExplorationStorage.instance;
+      store.setActivePlayer('pilot-3');
+      await store.markVisited(9);
+      store.updateKnowledge(9, (k) {
+        k.bookmarked = true;
+        k.notes = 'good pair';
+        k.tags.addAll({SectorTag.trade, SectorTag.mission});
+        k.lastSeenTick = 1234;
+      });
+      await store.persist();
+
+      PlayerExplorationStorage.resetForTest();
+      final reloaded = PlayerExplorationStorage.instance;
+      await reloaded.load();
+      reloaded.setActivePlayer('pilot-3');
+      final k = reloaded.knowledgeFor(9)!;
+      expect(k.bookmarked, isTrue);
+      expect(k.notes, 'good pair');
+      expect(k.tags, {SectorTag.trade, SectorTag.mission});
+      expect(k.lastSeenTick, 1234);
+      expect(reloaded.visited, {9});
+    });
+
+    test('one corrupt record does not cost the rest of the map', () async {
+      await File('${docs.path}/player_exploration.json')
+          .writeAsString('{"version": 3, "players": {"pilot-4": {"knowledge": {'
+              '"1": {"sectorId": 1, "visited": true},'
+              '"2": "not a record",'
+              '"3": {"sectorId": 3, "bookmarked": true}}}}}');
+      final store = PlayerExplorationStorage.instance;
+      await store.load();
+      store.setActivePlayer('pilot-4');
+      expect(store.visited, {1});
+      expect(store.knowledgeFor(3)!.bookmarked, isTrue);
+    });
+
+    test('the persisted file is the v3 knowledge schema', () async {
+      final store = PlayerExplorationStorage.instance;
+      store.setActivePlayer('pilot-5');
+      await store.markVisited(2);
+      final raw = jsonDecode(
+          await File('${docs.path}/player_exploration.json').readAsString());
+      expect(raw['version'], PlayerExplorationStorage.schemaVersion);
+      expect(raw['players']['pilot-5']['knowledge']['2']['visited'], isTrue);
+      // The v2 field is gone rather than written beside the new one.
+      expect(raw['players']['pilot-5'].containsKey('lastVisited'), isFalse);
     });
   });
 

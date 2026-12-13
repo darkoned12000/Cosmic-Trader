@@ -128,26 +128,26 @@ This table clarifies where ideas come from so we don't lose track.
 
 ### 1.1 Sector Knowledge & Bookmarks
 
-- [~] Persist visited sectors per player (`PlayerExplorationStorage`) — verify complete and surfaced in UI. **[SWATH][2050]**
-- [~] `SectorKnowledge` model exists — define final fields and migration behavior. **[SWATH][2050]**
-- [ ] Mark sectors as **discovered / visited / scanned / stale** with timestamps. **[SWATH]**
-- [ ] Bookmark/favorite sectors from Sector View, Galaxy Map, and Port Report. **[SWATH]**
-- [ ] Add sector notes/tags (e.g., "good pair", "danger", "home", "mission target"). **[SWATH]**
-- [ ] Add mission/quest markers on galaxy/tactical map. **[SWATH][2050]**
-- [ ] Add "last seen" intel (port prices, defenses, owner, NPC presence, hazard). **[SWATH]**
-- [ ] Add intel freshness indicator (fresh/recent/stale/unknown). **[SWATH][2050]**
-- [ ] Add filters on Galaxy Map: bookmarked, unexplored, ports, hazards, owned ports, quest targets. **[SWATH]**
+- [x] Persist visited sectors per player (`PlayerExplorationStorage`) — now a per-player knowledge store (schema v3), surfaced in Galaxy Map, Sector View, Port Report and Navigation Computer. **[SWATH][2050]**
+- [x] `SectorKnowledge` model exists — final fields (discovery/visit/scan stamps, tags, notes, intel snapshot) and total JSON migration from the legacy exploration formats. **[SWATH][2050]**
+- [x] Mark sectors as **discovered / visited / scanned / stale** with timestamps. **[SWATH]**
+- [x] Bookmark/favorite sectors from Sector View, Galaxy Map, and Port Report. **[SWATH]**
+- [x] Add sector notes/tags (e.g., "good pair", "danger", "home", "mission target"). **[SWATH]**
+- [x] Add mission/quest markers on galaxy/tactical map. **[SWATH][2050]**
+- [x] Add "last seen" intel (port prices, defenses, owner, NPC presence, hazard). **[SWATH]**
+- [x] Add intel freshness indicator (fresh/recent/stale/unknown). **[SWATH][2050]**
+- [x] Add filters on Galaxy Map: bookmarked, unexplored, ports, hazards, owned ports, quest targets. **[SWATH]**
 
 **Acceptance criteria:** Player can explore, mark sectors, leave notes, and later find those sectors quickly without external tools.
 
 ### 1.2 Navigation Computer / Intel Hub
 
-- [ ] Create/expand a **Navigation Computer** tool in Computer screen. **[SWATH][2050]**
-- [ ] Show discovered vs total sectors, explored %, and recent discoveries. **[SWATH]**
-- [ ] Sector search by ID, name, notes, tags, port type, owner, hazard. **[SWATH]**
-- [ ] "Nearest known..." queries: port, hardware emporium, unvisited sector, owned port, safe sector. **[SWATH]**
-- [ ] Path preview before warping (turn/energy cost, known hazards, hostile intel). **[SWATH][2050]**
-- [ ] Route history / recent jumps log. **[SWATH]**
+- [x] Create/expand a **Navigation Computer** tool in Computer screen. **[SWATH][2050]**
+- [x] Show discovered vs total sectors, explored %, and recent discoveries. **[SWATH]**
+- [x] Sector search by ID, name, notes, tags, port type, owner, hazard. **[SWATH]**
+- [x] "Nearest known..." queries: port, hardware emporium, unvisited sector, owned port, safe sector. **[SWATH]**
+- [x] Path preview before warping (turn/energy cost, known hazards, hostile intel). **[SWATH][2050]**
+- [x] Route history / recent jumps log. **[SWATH]**
 
 ### 1.3 Port/Trade Finders
 

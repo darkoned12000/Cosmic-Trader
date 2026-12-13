@@ -16,6 +16,11 @@ class MinimapPainter extends CustomPainter {
   final Size canvasSize;
   final ColorScheme colors;
 
+  /// Whether to outline the 2D pan/zoom viewport. Off in the 3D orbit view,
+  /// where the camera is not a pan matrix and the rectangle would describe a
+  /// view that does not exist.
+  final bool showViewport;
+
   MinimapPainter({
     required this.positions,
     this.localSectorIds,
@@ -24,6 +29,7 @@ class MinimapPainter extends CustomPainter {
     required this.viewportTransform,
     required this.canvasSize,
     required this.colors,
+    this.showViewport = true,
   });
 
   @override
@@ -57,18 +63,20 @@ class MinimapPainter extends CustomPainter {
       Offset(0, canvasSize.height),
     ].map((c) => toMinimap(MatrixUtils.transformPoint(inverse, c))).toList();
 
-    final viewportPath = Path()..addPolygon(viewportCorners, true);
-    canvas.drawPath(
-        viewportPath,
-        Paint()
-          ..color = colors.primary.withValues(alpha: 0.2)
-          ..style = PaintingStyle.fill);
-    canvas.drawPath(
-        viewportPath,
-        Paint()
-          ..color = colors.primary.withValues(alpha: 0.5)
-          ..style = PaintingStyle.stroke
-          ..strokeWidth = 1);
+    if (showViewport) {
+      final viewportPath = Path()..addPolygon(viewportCorners, true);
+      canvas.drawPath(
+          viewportPath,
+          Paint()
+            ..color = colors.primary.withValues(alpha: 0.2)
+            ..style = PaintingStyle.fill);
+      canvas.drawPath(
+          viewportPath,
+          Paint()
+            ..color = colors.primary.withValues(alpha: 0.5)
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = 1);
+    }
 
     for (final entry in positions.entries) {
       final id = entry.key;
