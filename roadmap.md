@@ -151,17 +151,17 @@ This table clarifies where ideas come from so we don't lose track.
 
 ### 1.3 Port/Trade Finders
 
-- [~] Port pair finder (best known buy/sell pair by commodity, profit/unit, profit/turn). **[SWATH]**
+- [x] Port pair finder (best known buy/sell pair by commodity, profit/unit, profit/turn). **[SWATH]**
   - [x] Computer tool: 2-way/1-way pair detection, hops apart/from current, per-leg buy/sell/profit, round-trip estimates, cargo-aware profit.
   - [x] Filters/sort: min hops, 2-way only, sort by round-trip/hops/profit-per-hop.
   - [x] Display clarity: explicit `Sector #ID: Port Name` labels; shows `Showing X of Y pairs` (display capped at 50).
-  - [ ] Known-intel-only toggle (currently uses loaded universe data).
-  - [ ] Stock depletion awareness in estimates (supply/demand limits).
-  - [ ] Tap actions: bookmark, navigate/set destination, show path, open port report.
-- [ ] Bubble/dead-end finder (1-way traps, low-connectivity clusters, profitable bubbles). **[SWATH]**
-- [ ] Port filter improvements: by commodity, buy/sell, defense level, owner, distance, freshness. **[SWATH]**
-- [ ] "Best trade from here" panel using known intel + cargo/credits constraints. **[SWATH][2050]**
-- [ ] Distinguish **known intel** vs **live/current sector data** clearly in UI. **[2050]**
+  - [x] Known-intel-only toggle (currently uses loaded universe data).
+  - [x] Stock depletion awareness in estimates (supply/demand limits).
+  - [x] Tap actions: bookmark, navigate/set destination, show path, open port report.
+- [x] Bubble/dead-end finder (1-way traps, low-connectivity clusters, profitable bubbles). **[SWATH]** Its own Computer page, earned by exploration: a bubble is charted only once you have visited its gate or a sector inside it, and the card names the gate and the chain of sectors behind it.
+- [x] Port filter improvements: by commodity, buy/sell, defense level, owner, distance, freshness. **[SWATH]**
+- [x] "Best trade from here" panel using known intel + cargo/credits constraints. **[SWATH][2050]**
+- [x] Distinguish **known intel** vs **live/current sector data** clearly in UI. **[2050]**
 
 ### 1.4 Auto-Explore / ZTM-Like Exploration
 

@@ -1,10 +1,13 @@
 import 'package:flutter/material.dart';
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/data/models/commodity.dart';
+import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
+import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
+import 'package:cosmic_trader/services/game_clock.dart';
 import 'package:cosmic_trader/services/npc_ai/pathfinding_service.dart';
 import 'package:cosmic_trader/screens/faction_rankings_screen.dart';
 import 'package:cosmic_trader/screens/economy_report_screen.dart';
@@ -12,10 +15,12 @@ import 'package:cosmic_trader/screens/bounty_board_screen.dart';
 import 'package:cosmic_trader/screens/knowledge_base_screen.dart';
 import 'package:cosmic_trader/screens/ports_knowledge_base.dart';
 import 'package:cosmic_trader/screens/planets_knowledge_base.dart';
+import 'package:cosmic_trader/screens/bubble_finder_screen.dart';
 import 'package:cosmic_trader/screens/port_pair_finder_screen.dart';
 import 'package:cosmic_trader/screens/navigation_computer_screen.dart';
 import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 import 'package:cosmic_trader/widgets/banking_widget.dart';
+import 'package:cosmic_trader/widgets/sector_knowledge/sector_knowledge_style.dart';
 
 class ComputerScreen extends StatefulWidget {
   final Player player;
@@ -24,11 +29,15 @@ class ComputerScreen extends StatefulWidget {
   /// FedSpace boundary for the Navigation Computer's "safe zone" query.
   final int fedSpaceEnd;
 
+  /// Starts travel to a sector, when the host shell can move the player.
+  final void Function(int sectorId)? onTravelTo;
+
   const ComputerScreen({
     super.key,
     required this.player,
     required this.onPlayerUpdate,
     this.fedSpaceEnd = 9,
+    this.onTravelTo,
   });
 
   @override
@@ -42,6 +51,13 @@ class _ComputerScreenState extends State<ComputerScreen> {
   String? _filterCommodity;
   String? _sortBy;
   PortClass? _filterPortClass;
+  int? _portReportFocus;
+  bool _filterBuys = false;
+  bool _filterSells = false;
+  int? _filterDefense;
+  String? _filterOwner;
+  int? _filterMaxHops;
+  IntelFreshness? _filterFreshness;
   Key _bankingKey = UniqueKey();
   Key _rankingsKey = UniqueKey();
 
@@ -122,6 +138,22 @@ class _ComputerScreenState extends State<ComputerScreen> {
           player: widget.player,
           sectors: _sectors,
           onBack: () => setState(() => _selectedTool = null),
+          onTravelTo: widget.onTravelTo,
+          onOpenPortReport: (sectorId) => setState(() {
+            _portReportFocus = sectorId;
+            _selectedTool = 'port_report';
+          }),
+        );
+      case 'bubble_finder':
+        return BubbleFinderScreen(
+          player: widget.player,
+          sectors: _sectors,
+          onBack: () => setState(() => _selectedTool = null),
+          onTravelTo: widget.onTravelTo,
+          onOpenPortReport: (sectorId) => setState(() {
+            _portReportFocus = sectorId;
+            _selectedTool = 'port_report';
+          }),
         );
       case 'economy_report':
         return EconomyReportScreen(
@@ -289,6 +321,28 @@ class _ComputerScreenState extends State<ComputerScreen> {
                   leading: Container(
                     padding: const EdgeInsets.all(8),
                     decoration: BoxDecoration(
+                      color: Colors.deepOrange.withValues(alpha: 0.15),
+                      borderRadius: BorderRadius.circular(10),
+                    ),
+                    child: Icon(Icons.hub_rounded,
+                        color: Colors.deepOrange.shade300, size: 22),
+                  ),
+                  title: const Text('Bubble Finder',
+                      style: TextStyle(fontWeight: FontWeight.w600)),
+                  subtitle: Text(
+                    'Dead ends and pockets you have charted',
+                    style: TextStyle(
+                        color: cs.onSurface.withValues(alpha: 0.6),
+                        fontSize: 12),
+                  ),
+                  trailing: const Icon(Icons.chevron_right_rounded),
+                  onTap: () => setState(() => _selectedTool = 'bubble_finder'),
+                ),
+                const Divider(height: 1, indent: 16, endIndent: 16),
+                ListTile(
+                  leading: Container(
+                    padding: const EdgeInsets.all(8),
+                    decoration: BoxDecoration(
                       color: Colors.lightGreen.withValues(alpha: 0.15),
                       borderRadius: BorderRadius.circular(10),
                     ),
@@ -449,19 +503,103 @@ class _ComputerScreenState extends State<ComputerScreen> {
     return hops;
   }
 
+  /// How much to trust what this screen says about [sectorId].
+  ///
+  /// The current sector is always fresh because the player is looking at it;
+  /// everything else is the age of the stored snapshot, and a sector never
+  /// visited is honestly unknown rather than assumed current.
+  IntelFreshness _freshnessOf(int sectorId) {
+    if (sectorId == widget.player.currentSectorId) {
+      return IntelFreshness.fresh;
+    }
+    final knowledge = SectorKnowledgeService.instance[sectorId];
+    return knowledge?.freshnessAt(GameClock.tick) ?? IntelFreshness.unknown;
+  }
+
+  /// Badge for a port row: LIVE where the player stands, otherwise the stored
+  /// intel's freshness (or unknown).
+  Widget _intelBadge(ColorScheme cs, int sectorId) {
+    if (sectorId == widget.player.currentSectorId) {
+      return Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 1),
+        decoration: BoxDecoration(
+          color: Colors.green.withValues(alpha: 0.15),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: const Text('LIVE',
+            style: TextStyle(
+                fontSize: 9, fontWeight: FontWeight.bold, color: Colors.green)),
+      );
+    }
+    final knowledge = SectorKnowledgeService.instance[sectorId];
+    final freshness =
+        knowledge?.freshnessAt(GameClock.tick) ?? IntelFreshness.unknown;
+    final age = knowledge?.intelAgeAt(GameClock.tick);
+    return IntelFreshnessChip(
+      freshness: freshness,
+      ageLabel: age == null ? null : GameClock.format(age),
+      compact: true,
+    );
+  }
+
   List<Sector> _filteredPorts() {
     var ports = _sectors.where((s) => s.hasPort && s.port != null).toList();
+
+    if (_portReportFocus != null) {
+      ports = ports.where((s) => s.id == _portReportFocus).toList();
+    }
 
     if (_filterCommodity != null) {
       ports = ports.where((s) {
         final p = s.port!;
         return p.buys(_filterCommodity!) || p.sells(_filterCommodity!);
       }).toList();
+      if (_filterBuys || _filterSells) {
+        ports = ports.where((s) {
+          final p = s.port!;
+          if (_filterBuys && !p.buys(_filterCommodity!)) return false;
+          if (_filterSells && !p.sells(_filterCommodity!)) return false;
+          return true;
+        }).toList();
+      }
     }
 
     if (_filterPortClass != null) {
       ports =
           ports.where((s) => s.port!.portClass == _filterPortClass).toList();
+    }
+
+    if (_filterDefense != null) {
+      ports =
+          ports.where((s) => s.port!.defenseLevel == _filterDefense).toList();
+    }
+
+    if (_filterOwner != null) {
+      ports = ports.where((s) {
+        final p = s.port!;
+        if (_filterOwner == 'owned') return p.isOwned;
+        if (_filterOwner == 'unowned') return !p.isOwned;
+        FactionClass? faction;
+        for (final f in FactionClass.values) {
+          if (f.name == _filterOwner) {
+            faction = f;
+            break;
+          }
+        }
+        return faction != null && p.ownerFaction == faction;
+      }).toList();
+    }
+
+    if (_filterMaxHops != null) {
+      final hops = _hopsFromPlayer();
+      ports = ports
+          .where((s) => (hops[s.id] ?? 1 << 30) <= _filterMaxHops!)
+          .toList();
+    }
+
+    if (_filterFreshness != null) {
+      ports =
+          ports.where((s) => _freshnessOf(s.id) == _filterFreshness).toList();
     }
 
     if (_sortBy == 'buy' && _filterCommodity != null) {
@@ -508,12 +646,42 @@ class _ComputerScreenState extends State<ComputerScreen> {
             _filterCommodity = null;
             _sortBy = null;
             _filterPortClass = null;
+            _portReportFocus = null;
+            _filterBuys = false;
+            _filterSells = false;
+            _filterDefense = null;
+            _filterOwner = null;
+            _filterMaxHops = null;
+            _filterFreshness = null;
           }),
         ),
         title: const Text('Port Report'),
       ),
       body: Column(
         children: [
+          if (_portReportFocus != null)
+            Container(
+              margin: const EdgeInsets.fromLTRB(12, 8, 12, 0),
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: cs.primary.withValues(alpha: 0.1),
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Row(
+                children: [
+                  Icon(Icons.my_location_rounded, size: 14, color: cs.primary),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text('Focused on Sector #$_portReportFocus',
+                        style: TextStyle(fontSize: 12, color: cs.primary)),
+                  ),
+                  TextButton(
+                    onPressed: () => setState(() => _portReportFocus = null),
+                    child: const Text('Clear', style: TextStyle(fontSize: 11)),
+                  ),
+                ],
+              ),
+            ),
           _filterBar(theme, cs),
           Expanded(
             child: portSectors.isEmpty
@@ -626,11 +794,122 @@ class _ComputerScreenState extends State<ComputerScreen> {
               ),
             ),
           ],
+          ExpansionTile(
+            tilePadding: EdgeInsets.zero,
+            childrenPadding: const EdgeInsets.only(bottom: 8),
+            visualDensity: VisualDensity.compact,
+            title: Text('More filters',
+                style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w600,
+                    color: cs.onSurface.withValues(alpha: 0.6))),
+            children: [_advancedFilters(cs)],
+          ),
           const Divider(height: 16),
         ],
       ),
     );
   }
+
+  /// Secondary port filters, collapsed by default so the report's first row
+  /// stays the one people actually use.
+  Widget _advancedFilters(ColorScheme cs) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (_filterCommodity != null)
+          _filterChipGroup(cs, 'Direction', [
+            _choiceChip(cs, 'Any', !_filterBuys && !_filterSells, () {
+              setState(() {
+                _filterBuys = false;
+                _filterSells = false;
+              });
+            }),
+            _choiceChip(cs, 'Port buys', _filterBuys,
+                () => setState(() => _filterBuys = !_filterBuys)),
+            _choiceChip(cs, 'Port sells', _filterSells,
+                () => setState(() => _filterSells = !_filterSells)),
+          ]),
+        _filterChipGroup(cs, 'Defense', [
+          _choiceChip(cs, 'All', _filterDefense == null,
+              () => setState(() => _filterDefense = null)),
+          for (var level = 0; level <= 4; level++)
+            _choiceChip(cs, 'L$level', _filterDefense == level,
+                () => setState(() => _filterDefense = level)),
+        ]),
+        _filterChipGroup(cs, 'Owner', [
+          _choiceChip(cs, 'All', _filterOwner == null,
+              () => setState(() => _filterOwner = null)),
+          _choiceChip(cs, 'Owned', _filterOwner == 'owned',
+              () => setState(() => _filterOwner = 'owned')),
+          _choiceChip(cs, 'Unowned', _filterOwner == 'unowned',
+              () => setState(() => _filterOwner = 'unowned')),
+          for (final faction in FactionClass.values)
+            _choiceChip(
+                cs,
+                _factionLabel(faction),
+                _filterOwner == faction.name,
+                () => setState(() => _filterOwner = faction.name)),
+        ]),
+        _filterChipGroup(cs, 'Distance', [
+          _choiceChip(cs, 'Any', _filterMaxHops == null,
+              () => setState(() => _filterMaxHops = null)),
+          for (final hops in const [1, 2, 3, 5, 10])
+            _choiceChip(cs, '≤$hops', _filterMaxHops == hops,
+                () => setState(() => _filterMaxHops = hops)),
+        ]),
+        _filterChipGroup(cs, 'Intel', [
+          _choiceChip(cs, 'All', _filterFreshness == null,
+              () => setState(() => _filterFreshness = null)),
+          for (final freshness in IntelFreshness.values)
+            _choiceChip(cs, freshness.label, _filterFreshness == freshness,
+                () => setState(() => _filterFreshness = freshness)),
+        ]),
+      ],
+    );
+  }
+
+  Widget _filterChipGroup(ColorScheme cs, String label, List<Widget> chips) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 4),
+      child: Row(
+        children: [
+          SizedBox(
+            width: 66,
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: 11, color: cs.onSurface.withValues(alpha: 0.55))),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(children: chips),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _choiceChip(
+      ColorScheme cs, String label, bool selected, VoidCallback onTap) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        selected: selected,
+        label: Text(label, style: const TextStyle(fontSize: 11)),
+        onSelected: (_) => onTap(),
+        visualDensity: VisualDensity.compact,
+      ),
+    );
+  }
+
+  static String _factionLabel(FactionClass faction) => switch (faction) {
+        FactionClass.duran => 'Duran',
+        FactionClass.vinari => 'Vinari',
+        FactionClass.trader => 'Traders',
+        FactionClass.pirate => 'Pirates',
+      };
 
   Widget _filterChip(ColorScheme cs, String label, [String? value]) {
     value ??= label;
@@ -723,6 +1002,8 @@ class _ComputerScreenState extends State<ComputerScreen> {
                     ),
                   ),
                 ),
+                const SizedBox(width: 6),
+                _intelBadge(cs, sector.id),
                 const SizedBox(width: 8),
                 Expanded(
                   child: Text(

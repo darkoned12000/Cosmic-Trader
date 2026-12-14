@@ -87,6 +87,14 @@ class SectorIntel {
   /// What the port charged when last seen, per commodity (the player's buy side).
   final Map<String, int> sellPrices;
 
+  /// Units on the shelf when last seen, per commodity. Absent means the
+  /// snapshot predates quantities, which the finder reads as unbounded rather
+  /// than as zero.
+  final Map<String, int> supply;
+
+  /// The port's remaining appetite when last seen, per commodity.
+  final Map<String, int> demand;
+
   final int npcCount;
   final int pirateCount;
   final bool navHaz;
@@ -109,6 +117,8 @@ class SectorIntel {
     this.ownedPort = false,
     this.buyPrices = const {},
     this.sellPrices = const {},
+    this.supply = const {},
+    this.demand = const {},
     this.npcCount = 0,
     this.pirateCount = 0,
     this.navHaz = false,
@@ -129,12 +139,16 @@ class SectorIntel {
     final port = sector.port;
     final buyPrices = <String, int>{};
     final sellPrices = <String, int>{};
+    final supply = <String, int>{};
+    final demand = <String, int>{};
     if (port != null) {
       for (final c in port.buyPrices.keys) {
         buyPrices[c] = port.getEffectiveBuyPriceFor(c).round();
+        demand[c] = port.getDemand(c);
       }
       for (final c in port.sellPrices.keys) {
         sellPrices[c] = port.getEffectiveSellPriceFor(c).round();
+        supply[c] = port.getSupply(c);
       }
     }
     return SectorIntel(
@@ -149,6 +163,8 @@ class SectorIntel {
       ownedPort: port?.isOwned ?? false,
       buyPrices: buyPrices,
       sellPrices: sellPrices,
+      supply: supply,
+      demand: demand,
       npcCount: sector.traderCount +
           sector.duranCount +
           sector.vinariCount +
@@ -188,6 +204,8 @@ class SectorIntel {
         if (ownedPort) 'ownedPort': true,
         if (buyPrices.isNotEmpty) 'buy': buyPrices,
         if (sellPrices.isNotEmpty) 'sell': sellPrices,
+        if (supply.isNotEmpty) 'supply': supply,
+        if (demand.isNotEmpty) 'demand': demand,
         if (npcCount != 0) 'npcs': npcCount,
         if (pirateCount != 0) 'pirates': pirateCount,
         if (navHaz) 'navHaz': true,
@@ -218,6 +236,8 @@ class SectorIntel {
       ownedPort: json['ownedPort'] as bool? ?? false,
       buyPrices: ints('buy'),
       sellPrices: ints('sell'),
+      supply: ints('supply'),
+      demand: ints('demand'),
       npcCount: (json['npcs'] as num?)?.toInt() ?? 0,
       pirateCount: (json['pirates'] as num?)?.toInt() ?? 0,
       navHaz: json['navHaz'] as bool? ?? false,

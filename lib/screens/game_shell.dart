@@ -1293,6 +1293,7 @@ class _GameShellState extends State<GameShell> {
                       player: _player,
                       onPlayerUpdate: _updatePlayer,
                       fedSpaceEnd: _settings.fedSpaceEnd,
+                      onTravelTo: _onSectorSelected,
                     ),
                     PortScreen(
                       key: _portKey,
@@ -1569,6 +1570,7 @@ class _GameShellState extends State<GameShell> {
                             player: _player,
                             onPlayerUpdate: _updatePlayer,
                             fedSpaceEnd: _settings.fedSpaceEnd,
+                            onTravelTo: _onSectorSelected,
                           ),
                           PortScreen(
                             key: _portKey,

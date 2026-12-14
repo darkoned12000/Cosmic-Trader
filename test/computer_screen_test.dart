@@ -1,10 +1,12 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/storage/player_exploration_storage.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
+import 'package:cosmic_trader/screens/bubble_finder_screen.dart';
 import 'package:cosmic_trader/screens/computer_screen.dart';
 import 'package:cosmic_trader/screens/ports_knowledge_base.dart';
 import 'package:cosmic_trader/services/sector_knowledge_service.dart';
@@ -47,6 +49,7 @@ void main() {
     UniverseStorage.instanceForTest = null;
     SectorKnowledgeService.instance.resetForTest();
     PlayerExplorationStorage.resetForTest();
+    PlayerExplorationStorage.skipDiskIOForTest = false;
   });
 
   Future<void> pumpComputer(WidgetTester tester) async {
@@ -126,4 +129,160 @@ void main() {
     // Let the debounced write fire so no timer outlives the test.
     await tester.pump(const Duration(milliseconds: 500));
   });
+
+  testWidgets('the Bubble Finder is its own Computer tool', (tester) async {
+    // The screen reads the pilot log in initState; in a widget test the real
+    // file I/O inside the fake-async zone never completes.
+    PlayerExplorationStorage.skipDiskIOForTest = true;
+    await pumpComputer(tester);
+
+    await tester.ensureVisible(find.text('Bubble Finder'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Bubble Finder'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(BubbleFinderScreen), findsOneWidget);
+    expect(find.text('No bubbles charted yet.'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Port Report badges live and unknown intel', (tester) async {
+    UniverseStorage.instanceForTest = ReadOnlyUniverse([
+      Sector(
+        id: 1,
+        name: 'Alpha',
+        x: 0,
+        y: 0,
+        warpRoutes: const [2],
+        hasPort: true,
+        port: const Port(
+          name: 'Here Port',
+          portClass: PortClass.federal,
+          buyPrices: {'minerals': 40.0},
+          sellPrices: {'industrial': 200.0},
+        ),
+      ),
+      Sector(
+        id: 2,
+        name: 'Beta',
+        x: 10,
+        y: 0,
+        warpRoutes: const [1],
+        hasPort: true,
+        port: const Port(
+          name: 'Far Port',
+          portClass: PortClass.free,
+          buyPrices: {'minerals': 30.0},
+          sellPrices: {'industrial': 210.0},
+        ),
+      ),
+    ]);
+    await pumpComputer(tester);
+    await tester.tap(find.text('Port Report'));
+    await tester.pumpAndSettle();
+
+    // The player is in sector 1, so that port is live. Sector 2 has never
+    // been seen, and the badge has to say so rather than imply it is current.
+    expect(find.text('LIVE'), findsOneWidget);
+    expect(find.text('Unknown'), findsOneWidget);
+  });
+
+  testWidgets('Port Report advanced filters narrow the list', (tester) async {
+    UniverseStorage.instanceForTest = ReadOnlyUniverse(_portUniverse());
+    await pumpComputer(tester);
+    await tester.tap(find.text('Port Report'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More filters'));
+    await tester.pumpAndSettle();
+
+    // Defense 2 belongs only to the near port.
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'L2'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'L2'));
+    await tester.pump();
+    expect(find.text('Here Port'), findsOneWidget);
+    expect(find.text('Far Port'), findsNothing);
+  });
+
+  testWidgets('Port Report filters by owner', (tester) async {
+    UniverseStorage.instanceForTest = ReadOnlyUniverse(_portUniverse());
+    await pumpComputer(tester);
+    await tester.tap(find.text('Port Report'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More filters'));
+    await tester.pumpAndSettle();
+
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Duran'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Duran'));
+    await tester.pump();
+    expect(find.text('Here Port'), findsOneWidget);
+    expect(find.text('Far Port'), findsNothing);
+  });
+
+  testWidgets('Port Report filters by distance', (tester) async {
+    UniverseStorage.instanceForTest = ReadOnlyUniverse(_portUniverse());
+    await pumpComputer(tester);
+    await tester.tap(find.text('Port Report'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More filters'));
+    await tester.pumpAndSettle();
+
+    // The far port is two hops away through #3.
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, '≤1'));
+    await tester.tap(find.widgetWithText(ChoiceChip, '≤1'));
+    await tester.pump();
+    expect(find.text('Here Port'), findsOneWidget);
+    expect(find.text('Far Port'), findsNothing);
+  });
+
+  testWidgets('Port Report filters by intel freshness', (tester) async {
+    UniverseStorage.instanceForTest = ReadOnlyUniverse(_portUniverse());
+    await pumpComputer(tester);
+    await tester.tap(find.text('Port Report'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('More filters'));
+    await tester.pumpAndSettle();
+
+    // Sector 1 is live (fresh); only the unseen port is unknown.
+    await tester.ensureVisible(find.widgetWithText(ChoiceChip, 'Unknown'));
+    await tester.tap(find.widgetWithText(ChoiceChip, 'Unknown'));
+    await tester.pump();
+    expect(find.text('Far Port'), findsOneWidget);
+    expect(find.text('Here Port'), findsNothing);
+  });
 }
+
+/// Two ports, two hops apart, with distinct defense/owner/freshness.
+List<Sector> _portUniverse() => [
+      Sector(
+        id: 1,
+        name: 'Alpha',
+        x: 0,
+        y: 0,
+        warpRoutes: const [3],
+        hasPort: true,
+        port: const Port(
+          name: 'Here Port',
+          portClass: PortClass.federal,
+          buyPrices: {'minerals': 40.0},
+          sellPrices: {'industrial': 200.0},
+          defenseLevel: 2,
+          owner: 'Guild Master',
+          ownerFaction: FactionClass.duran,
+        ),
+      ),
+      Sector(id: 3, name: 'Mid', x: 5, y: 0, warpRoutes: const [1, 2]),
+      Sector(
+        id: 2,
+        name: 'Beta',
+        x: 10,
+        y: 0,
+        warpRoutes: const [3],
+        hasPort: true,
+        port: const Port(
+          name: 'Far Port',
+          portClass: PortClass.free,
+          buyPrices: {'minerals': 30.0},
+          sellPrices: {'industrial': 210.0},
+        ),
+      ),
+    ];
