@@ -13,6 +13,7 @@ import 'package:cosmic_trader/data/storage/player_storage.dart';
 import 'package:cosmic_trader/data/storage/settings_storage.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
 import 'package:cosmic_trader/screens/computer_screen.dart';
+import 'package:cosmic_trader/screens/explore_screen.dart';
 import 'package:cosmic_trader/screens/galaxy_map.dart';
 import 'package:cosmic_trader/screens/planet_screen.dart';
 import 'package:cosmic_trader/screens/login_screen.dart';
@@ -35,6 +36,11 @@ import 'package:cosmic_trader/services/energy_service.dart';
 import 'package:cosmic_trader/services/planet_trade_service.dart';
 import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 import 'package:cosmic_trader/services/travel_service.dart';
+import 'package:cosmic_trader/services/trade_route_service.dart';
+import 'package:cosmic_trader/services/explore_service.dart';
+import 'package:cosmic_trader/services/auto_trade_service.dart';
+import 'package:cosmic_trader/services/port_pair_finder.dart';
+import 'package:cosmic_trader/data/models/reputation.dart';
 import 'package:cosmic_trader/widgets/combat_screen.dart';
 import 'package:cosmic_trader/widgets/equalizer_widget.dart';
 import 'package:cosmic_trader/widgets/hud_strip.dart';
@@ -55,7 +61,25 @@ class GameShell extends StatefulWidget {
 
 class _GameShellState extends State<GameShell> {
   late Player _player;
-  int _currentIndex = 0;
+  int _currentIndex = _tabSector;
+
+  // One name per tab. The indices used to be literals scattered through this
+  // file (`index == 5` meant Planet in six places), so inserting a tab was a
+  // silent-renumbering exercise. Settings is not in the navigation bar; it is
+  // reached from the gear or the rail's own button.
+  //
+  // The full order is Sector, Galaxy Map, Ship, Computer, Port, Planet,
+  // Explore, Settings. Only the tabs something *names* get a constant: an
+  // unused one is a second copy of the order that nothing checks.
+  static const int _tabSector = 0;
+  static const int _tabComputer = 3;
+  static const int _tabPort = 4;
+  static const int _tabPlanet = 5;
+  static const int _tabExplore = 6;
+  static const int _tabSettings = 7;
+
+  /// The bar shows Sector when a non-bar tab (Settings) is open, as before.
+  int get _navIndex => _currentIndex <= _tabExplore ? _currentIndex : 0;
 
   /// **One key per universe-reading screen, not one shared by all of them.**
   ///
@@ -83,6 +107,12 @@ class _GameShellState extends State<GameShell> {
   Key _portKey = UniqueKey();
   Key _computerKey = UniqueKey();
   bool _tradeRouteRunning = false;
+
+  /// Pacing multiplier for the trade-route executor (see `TradeSpeed`).
+  double _tradeSpeedScale = 1.0;
+
+  Duration _routeDelay(int milliseconds) => Duration(
+      milliseconds: (milliseconds * _tradeSpeedScale).round().clamp(1, 100000));
   Key _planetKey = UniqueKey();
 
   /// Re-keys every screen that reads the universe, together.
@@ -120,6 +150,19 @@ class _GameShellState extends State<GameShell> {
   /// True while a plotted course is being flown hop by hop. A second Move
   /// must not start a competing journey over the same player.
   bool _travelling = false;
+
+  // ── Explore autopilot ────────────────────────────────────────────────
+  // The run lives here rather than on the Explore screen so switching tabs
+  // does not stop it.
+  bool _exploreRunning = false;
+  bool _exploreStopRequested = false;
+  ExploreSummary? _exploreSummary;
+  ExplorePolicy _explorePolicy = ExplorePolicy.coverage;
+  ExploreRules _exploreRules = const ExploreRules();
+
+  /// Pause between autopilot sectors. Long enough to read the arrival, short
+  /// enough that a twenty-sector run is not a chore.
+  static const Duration exploreStepPause = Duration(milliseconds: 600);
 
   final GameTickService _tickService = GameTickService(
     tickInterval: const Duration(seconds: 30),
@@ -168,6 +211,8 @@ class _GameShellState extends State<GameShell> {
   @override
   void dispose() {
     GameShell.exitSaveHook = null;
+    _exploreRunning = false;
+    _exploreStopRequested = true;
     _tickService.stop();
     // A clean exit should not cost the player cooldown progress. Not awaited
     // because `dispose` cannot be, and it does not need to be: the clock is
@@ -231,8 +276,8 @@ class _GameShellState extends State<GameShell> {
   /// `_currentIndex` on its own would leave the tick service believing the
   /// player is still docked.
   void _goToSectorTab() {
-    if (!mounted || _currentIndex == 0) return;
-    setState(() => _currentIndex = 0);
+    if (!mounted || _currentIndex == _tabSector) return;
+    setState(() => _currentIndex = _tabSector);
     _tickService.playerDocked = false;
   }
 
@@ -337,6 +382,10 @@ class _GameShellState extends State<GameShell> {
   }
 
   Future<void> _handleRegenerateUniverse(GameSettings settings) async {
+    // A regeneration replaces the galaxy the autopilot is flying through. It
+    // stops rather than continuing against sectors that no longer exist; the
+    // run's report says so.
+    _exploreStopRequested = true;
     try {
       await UniverseStorage.instance.deleteUniverse();
       final actualSettings =
@@ -477,10 +526,12 @@ class _GameShellState extends State<GameShell> {
   }
 
   Future<void> _handleSettingsChanged(GameSettings updated) async {
-    await SettingsStorage.instance.save(updated);
+    // Publish before the write: a slow or failed save must not hide a setting
+    // the player has already toggled, and the save handles its own errors.
     if (mounted) {
       setState(() => _settings = updated);
     }
+    await SettingsStorage.instance.save(updated);
   }
 
   // ── Automation dev controls (F2) ──────────────────────────────
@@ -647,6 +698,11 @@ class _GameShellState extends State<GameShell> {
     }
 
     _tradeRouteRunning = true;
+    _tradeSpeedScale = config.speed.pauseScale;
+    final startedWatch = Stopwatch()..start();
+    final startCredits = _player.credits;
+    final startEnergy = _player.energy;
+    final cycleReports = <String>[];
     final status = ValueNotifier<String>('Starting trade route...');
     final cancel = ValueNotifier<bool>(false);
 
@@ -684,9 +740,29 @@ class _GameShellState extends State<GameShell> {
           stopReason = cancel.value ? 'Cancelled by user' : 'Stopped';
           break;
         }
+
+        final guard = TradeRouteService.guardrail(
+          player: _player,
+          sectors: _hudSectors,
+          toSectorId: config.toSectorId,
+          commodities: config.commodities.toSet(),
+          hostileInSector: _hostileInSector(),
+          elapsed: startedWatch.elapsed,
+          hullFloorPercent: config.hullFloorPercent,
+          shieldFloorPercent: config.shieldFloorPercent,
+          maxRuntimeMinutes: config.maxRuntimeMinutes,
+          minProfitPerUnit: config.minProfitPerUnit,
+          stopOnHostile: config.stopOnHostile,
+        );
+        if (guard != null) {
+          stopReason = guard;
+          break;
+        }
+
+        final cycleCredits = _player.credits;
         status.value = 'Cycle ${i + 1}: trading at starting port...';
         await _dockAtSector(startSectorId);
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        await Future<void>.delayed(_routeDelay(120));
 
         final okStart = await _tradeAtPort(
           sectorId: startSectorId,
@@ -702,7 +778,7 @@ class _GameShellState extends State<GameShell> {
         status.value =
             'Cycle ${i + 1}: undocking and warping to destination...';
         await _undockToSectorTab();
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await Future<void>.delayed(_routeDelay(80));
         final warpErr =
             await _warpAlongPath(pathToTarget, status, cancel, i + 1);
         if (warpErr != null) {
@@ -714,7 +790,7 @@ class _GameShellState extends State<GameShell> {
 
         status.value = 'Cycle ${i + 1}: docking at destination...';
         await _dockAtSector(config.toSectorId);
-        await Future<void>.delayed(const Duration(milliseconds: 120));
+        await Future<void>.delayed(_routeDelay(120));
 
         final okTarget = await _tradeAtPort(
           sectorId: config.toSectorId,
@@ -740,7 +816,7 @@ class _GameShellState extends State<GameShell> {
 
         status.value = 'Cycle ${i + 1}: returning to starting port...';
         await _undockToSectorTab();
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await Future<void>.delayed(_routeDelay(80));
         final homeErr =
             await _warpAlongPath(pathToStart, status, cancel, i + 1);
         if (homeErr != null) {
@@ -750,13 +826,20 @@ class _GameShellState extends State<GameShell> {
           break;
         }
         await _dockAtSector(startSectorId);
-        await Future<void>.delayed(const Duration(milliseconds: 80));
+        await Future<void>.delayed(_routeDelay(80));
         completed = i + 1;
+        cycleReports.add(
+            'Cycle $completed: ${_signedCredits(_player.credits - cycleCredits)} cr');
       }
     } finally {
       _tradeRouteRunning = false;
+      _tradeSpeedScale = 1.0;
       if (mounted) {
-        Navigator.of(context, rootNavigator: true).maybePop();
+        // `pop`, not `maybePop`: a guardrail can stop the run before the
+        // progress dialog has had a frame to build, and `maybePop` asks the
+        // not-yet-mounted route `willPop`, which asserts. The dialog is not
+        // dismissible and has no buttons, so it is always the top route.
+        Navigator.of(context, rootNavigator: true).pop();
         setState(() {
           _portKey = UniqueKey();
         });
@@ -766,10 +849,73 @@ class _GameShellState extends State<GameShell> {
         ActionLogProvider.global.add(msg, LogType.trade);
         ScaffoldMessenger.of(context)
             .showSnackBar(SnackBar(content: Text(msg)));
+        _showTradeRunReport(
+          cycles: cycleReports,
+          outcome: msg,
+          creditsDelta: _player.credits - startCredits,
+          energySpent: startEnergy - _player.energy,
+        );
       }
       status.dispose();
       cancel.dispose();
     }
+  }
+
+  static String _signedCredits(int value) => '${value >= 0 ? '+' : ''}$value';
+
+  /// A modal summary after a route, because a SnackBar scrolls away.
+  void _showTradeRunReport({
+    required List<String> cycles,
+    required String outcome,
+    required int creditsDelta,
+    required int energySpent,
+  }) {
+    if (!mounted) return;
+    final cs = Theme.of(context).colorScheme;
+    showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: const Text('Trade Run Report'),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(outcome, style: const TextStyle(fontSize: 12)),
+              const SizedBox(height: 8),
+              Row(
+                children: [
+                  Text('P&L ${_signedCredits(creditsDelta)} cr',
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        color: creditsDelta >= 0
+                            ? Colors.green.shade400
+                            : Colors.redAccent,
+                      )),
+                  const SizedBox(width: 16),
+                  Text('Energy -$energySpent',
+                      style: TextStyle(
+                          fontSize: 12,
+                          color: cs.onSurface.withValues(alpha: 0.7))),
+                ],
+              ),
+              if (cycles.isNotEmpty) ...[
+                const Divider(height: 16),
+                for (final line in cycles)
+                  Text(line, style: const TextStyle(fontSize: 12)),
+              ],
+            ],
+          ),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('Close'),
+          ),
+        ],
+      ),
+    );
   }
 
   Future<bool?> _confirmTradeRouteCargo(Port port) async {
@@ -794,71 +940,59 @@ class _GameShellState extends State<GameShell> {
     );
   }
 
+  /// Clears the hold before a trade route starts.
+  ///
+  /// Selling uses [AutoTradeService] (the same rule as the route itself), so
+  /// standing, owner fees and the live price are the ones a manual sale would
+  /// get. Anything the port will not buy is donated to its supply so the route
+  /// starts with an empty hold.
   Future<void> _clearCargoForRoute(int sectorId) async {
     final sectors = await UniverseStorage.instance.loadUniverse();
-    final sector = sectors
-        .where((s) => s.id == sectorId)
-        .cast<Sector?>()
-        .firstWhere((_) => true, orElse: () => null);
-    if (sector?.port == null) return;
-    var player = _player;
-    var p = sector!.port!;
-    final commodities = player.cargo.keys.toList();
-    for (final commodity in commodities) {
-      var qty = player.cargo[commodity] ?? 0;
-      // Sell what we can
-      while (qty > 0 && p.buys(commodity) && p.getDemand(commodity) > 0) {
-        final price = p.getEffectiveBuyPrice(commodity).toInt();
-        if (price <= 0) break;
-        final newCargo = Map<String, int>.from(player.cargo);
-        newCargo[commodity] = (newCargo[commodity] ?? 0) - 1;
-        if ((newCargo[commodity] ?? 0) <= 0) newCargo.remove(commodity);
-        final demand = Map<String, int>.from(p.demand);
-        demand[commodity] = (demand[commodity] ?? 0) - 1;
-        p = p.copyWith(
-          demand: demand,
-          portCredits: ((p.portCredits - price).clamp(0, 1 << 30)).toDouble(),
-        );
-        player = player.copyWith(
-          cargo: newCargo,
-          cargoUsed: (player.cargoUsed - 1).clamp(0, 999999),
-          credits: player.credits + price,
-        );
-        qty = player.cargo[commodity] ?? 0;
-      }
-      // Donate remaining
-      qty = player.cargo[commodity] ?? 0;
-      if (qty > 0) {
-        final newCargo = Map<String, int>.from(player.cargo);
-        newCargo.remove(commodity);
-        final supply = Map<String, int>.from(p.supply);
-        supply[commodity] = (supply[commodity] ?? 0) + qty;
-        p = p.copyWith(supply: supply);
-        player = player.copyWith(
-          cargo: newCargo,
-          cargoUsed: (player.cargoUsed - qty).clamp(0, 999999),
-        );
+    Sector? sector;
+    for (final s in sectors) {
+      if (s.id == sectorId) {
+        sector = s;
+        break;
       }
     }
-    await _savePortInSectors(sectorId, p);
-    await _updatePlayer(player);
-  }
+    final port = sector?.port;
+    if (sector == null || port == null) return;
 
-  Future<void> _savePortInSectors(int sectorId, Port port) async {
-    final sectors = await UniverseStorage.instance.loadUniverse();
-    final s = sectors
-        .where((x) => x.id == sectorId)
-        .cast<Sector?>()
-        .firstWhere((_) => true, orElse: () => null);
-    if (s?.port == null) return;
-    s!.port = port;
-    await UniverseStorage.instance.saveSectors([s]);
+    final plan = AutoTradeService.plan(
+      port: port,
+      player: _player,
+      bestBids: const {},
+    );
+    final outcome = AutoTradeService.apply(port, _player, plan);
+    var p = outcome.port;
+    var player = outcome.player;
+
+    // Donate whatever could not be sold here.
+    final leftover = Map<String, int>.from(player.cargo);
+    if (leftover.isNotEmpty) {
+      final supply = Map<String, int>.from(p.supply);
+      var donated = 0;
+      for (final entry in leftover.entries) {
+        if (entry.value <= 0) continue;
+        supply[entry.key] = (supply[entry.key] ?? 0) + entry.value;
+        donated += entry.value;
+      }
+      p = p.copyWith(supply: supply);
+      player = player.copyWith(
+        cargo: const {},
+        cargoUsed: (player.cargoUsed - donated).clamp(0, 999999),
+      );
+    }
+
+    sector.port = p;
+    await UniverseStorage.instance.saveSectors([sector]);
+    await _updatePlayer(player);
   }
 
   Future<void> _dockAtSector(int sectorId) async {
     if (!mounted) return;
     setState(() {
-      _currentIndex = 4;
+      _currentIndex = _tabPort;
       _tickService.playerDocked = true;
     });
   }
@@ -866,7 +1000,7 @@ class _GameShellState extends State<GameShell> {
   Future<void> _undockToSectorTab() async {
     if (!mounted) return;
     setState(() {
-      _currentIndex = 0;
+      _currentIndex = _tabSector;
       _tickService.playerDocked = false;
     });
   }
@@ -895,11 +1029,20 @@ class _GameShellState extends State<GameShell> {
       await _updatePlayer(updated);
       ActionLogProvider.global
           .add('Auto-trade warp to sector $nextId', LogType.movement);
-      await Future<void>.delayed(const Duration(milliseconds: 120));
+      await Future<void>.delayed(_routeDelay(120));
     }
     return null;
   }
 
+  /// Trades once at [sectorId] for a route between it and [otherSectorId].
+  ///
+  /// All the arithmetic lives in [AutoTradeService] -- the same rule the
+  /// exploring autopilot uses -- so the executor cannot drift from it. This
+  /// method only builds the route's commodity filter and live bid book from
+  /// the other port, writes the results through, and reports what moved.
+  ///
+  /// Returns whether the pilot still has cargo for either end, which is how
+  /// the route loop notices a pair that can no longer trade.
   Future<bool> _tradeAtPort({
     required int sectorId,
     required int otherSectorId,
@@ -907,111 +1050,74 @@ class _GameShellState extends State<GameShell> {
     required int holdsToUse,
   }) async {
     final sectors = await UniverseStorage.instance.loadUniverse();
-    final sector = sectors
-        .where((s) => s.id == sectorId)
-        .cast<Sector?>()
-        .firstWhere((_) => true, orElse: () => null);
+    Sector? sector;
+    for (final s in sectors) {
+      if (s.id == sectorId) {
+        sector = s;
+        break;
+      }
+    }
     if (sector?.port == null) return false;
-    var port = sector!.port!;
-    var player = _player;
-    final otherSector = sectors
-        .where((s) => s.id == otherSectorId)
-        .cast<Sector?>()
-        .firstWhere((_) => true, orElse: () => null);
+    Sector? otherSector;
+    for (final s in sectors) {
+      if (s.id == otherSectorId) {
+        otherSector = s;
+        break;
+      }
+    }
     final otherPort = otherSector?.port;
     if (otherPort == null) return false;
 
-    // Sell first to free holds
-    final sellCandidates = <String>[];
-    for (final c in commodities) {
-      if (port.buys(c) && (player.cargo[c] ?? 0) > 0) sellCandidates.add(c);
-    }
-    for (final c in sellCandidates) {
-      int sold = 0;
-      int creditsEarned = 0;
-      while ((player.cargo[c] ?? 0) > 0 && port.getDemand(c) > 0) {
-        final price = port.getEffectiveBuyPrice(c).toInt();
-        if (price <= 0) break;
-        final newCargo = Map<String, int>.from(player.cargo);
-        newCargo[c] = (newCargo[c] ?? 0) - 1;
-        if ((newCargo[c] ?? 0) <= 0) newCargo.remove(c);
-        final demand = Map<String, int>.from(port.demand);
-        demand[c] = (demand[c] ?? 0) - 1;
-        port = port.copyWith(
-          demand: demand,
-          portCredits:
-              ((port.portCredits - price).clamp(0, 1 << 30)).toDouble(),
-        );
-        player = player.copyWith(
-          cargo: newCargo,
-          cargoUsed: (player.cargoUsed - 1).clamp(0, 999999),
-          credits: player.credits + price,
-        );
-        sold++;
-        creditsEarned += price;
-        if (sold % 10 == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-      }
-      if (sold > 0) {
-        ActionLogProvider.global.add(
-            'Auto-trade: sold $sold $c at sector $sectorId for $creditsEarned cr',
-            LogType.trade);
-      }
-    }
+    final port = sector!.port!;
+    final selected = commodities.toSet();
+    final otherStanding = _player.standingAt(otherPort);
+    final bestBids = <String, double>{
+      for (final c in selected)
+        if (otherPort.buys(c))
+          c: otherPort.getEffectiveBuyPriceFor(c, standing: otherStanding),
+    };
 
-    // Buy commodities that this port sells and other port buys (profitable pair leg)
-    final buyCandidates = <String>[];
-    for (final c in commodities) {
-      if (port.sells(c) && otherPort.buys(c)) buyCandidates.add(c);
-    }
-    for (final c in buyCandidates) {
-      int bought = 0;
-      int creditsSpent = 0;
-      while (player.cargoUsed < holdsToUse && port.getSupply(c) > 0) {
-        final price = port.getEffectiveSellPrice(c).toInt();
-        if (price <= 0) break;
-        final totalCost =
-            (price * (1 + (port.isOwned ? port.ownerTaxRate : 0))).round();
-        if (player.credits < totalCost) break;
-        final newCargo = Map<String, int>.from(player.cargo);
-        newCargo[c] = (newCargo[c] ?? 0) + 1;
-        final supply = Map<String, int>.from(port.supply);
-        supply[c] = (supply[c] ?? 0) - 1;
-        final ownerFee = port.isOwned ? (price * port.ownerTaxRate).round() : 0;
-        port = port.copyWith(
-          supply: supply,
-          portCredits: port.portCredits + price,
-          accumulatedRevenue: port.accumulatedRevenue + ownerFee,
-        );
-        player = player.copyWith(
-          cargo: newCargo,
-          cargoUsed: player.cargoUsed + 1,
-          credits: player.credits - price - ownerFee,
-        );
-        bought++;
-        creditsSpent += price + ownerFee;
-        if (bought % 10 == 0) {
-          await Future<void>.delayed(const Duration(milliseconds: 10));
-        }
-      }
-      if (bought > 0) {
-        ActionLogProvider.global.add(
-            'Auto-trade: bought $bought $c at sector $sectorId for $creditsSpent cr',
-            LogType.trade);
-      }
-    }
+    final plan = AutoTradeService.plan(
+      port: port,
+      player: _player,
+      bestBids: bestBids,
+      commodities: selected,
+      holdsCap: holdsToUse,
+    );
+    final outcome = AutoTradeService.apply(
+      port,
+      _player,
+      plan,
+      commodities: selected,
+      holdsCap: holdsToUse,
+    );
 
-    sector.port = port;
+    sector.port = outcome.port;
     await UniverseStorage.instance.saveSectors([sector]);
-    await _updatePlayer(player);
+    await _updatePlayer(outcome.player);
 
+    for (final line in outcome.lines) {
+      ActionLogProvider.global.add(
+        line.buying
+            ? 'Auto-trade: bought ${line.units} ${line.commodity} at sector $sectorId for ${line.total} cr'
+            : 'Auto-trade: sold ${line.units} ${line.commodity} at sector $sectorId for ${line.total} cr',
+        LogType.trade,
+      );
+      // Keep the old per-unit loop's visible pacing: one beat per ten units
+      // traded, per line, so TradeSpeed.visible still has visible steps.
+      final beats = line.units ~/ 10;
+      for (var i = 0; i < beats; i++) {
+        await Future<void>.delayed(_routeDelay(10));
+      }
+    }
+
+    final updated = outcome.player;
+    final updatedPort = outcome.port;
     final hasCargoForOther =
-        commodities.any((c) => (player.cargo[c] ?? 0) > 0 && otherPort.buys(c));
+        selected.any((c) => (updated.cargo[c] ?? 0) > 0 && otherPort.buys(c));
     final canSellHere =
-        commodities.any((c) => (player.cargo[c] ?? 0) > 0 && port.buys(c));
-    if (!hasCargoForOther && !canSellHere) return false;
-    return true;
+        selected.any((c) => (updated.cargo[c] ?? 0) > 0 && updatedPort.buys(c));
+    return hasCargoForOther || canSellHere;
   }
 
   void _showError(String message) {
@@ -1026,28 +1132,39 @@ class _GameShellState extends State<GameShell> {
   }
 
   /// Moves the pilot to [sectorId], one warp at a time for normal engines.
-  ///
-  /// Standard travel walks the shortest path, charging every hop and recording
+  Future<void> _onSectorSelected(int sectorId) async {
+    await _travelCourse(sectorId, showSectorTab: true);
+  }
+
+  /// Flies the shortest path to [sectorId], charging every hop and recording
   /// every sector entered, so the chart fills in along the way instead of
   /// jumping from origin to destination. The rule lives in [TravelService] so
   /// the map, the cost and a future transwarp drive share one implementation.
   ///
-  /// The Sector screen is shown **first** and the hops are committed one at a
-  /// time with a short pause between them: a journey that lands before the
-  /// screen switches is indistinguishable from a teleport, which is exactly
-  /// what the route line was supposed to stop being.
-  Future<void> _onSectorSelected(int sectorId) async {
+  /// The hops are committed one at a time with a short pause between them: a
+  /// journey that lands before the screen switches is indistinguishable from a
+  /// teleport, which is exactly what the route line was supposed to stop being.
+  ///
+  /// [showSectorTab] is false for the exploring autopilot, which keeps its own
+  /// console on screen while the ship moves. Returns the number of hops landed
+  /// (0 when it could not move at all), so a caller can tell "arrived" from
+  /// "ran out of energy" without re-deriving it from the player.
+  Future<int> _travelCourse(int sectorId,
+      {required bool showSectorTab,
+      bool guardHostiles = false,
+      Set<int> avoidSectors = const {},
+      void Function(int sectorId)? onArrive}) async {
     if (_travelling) {
       _showError('A course is already underway.');
-      return;
+      return 0;
     }
     if (!EnergyService.canMove(_player)) {
       _showError('Retract the Solar Array before moving.');
-      return;
+      return 0;
     }
     if (_player.currentSectorId == sectorId) {
-      setState(() => _currentIndex = 0);
-      return;
+      if (showSectorTab) setState(() => _currentIndex = _tabSector);
+      return 0;
     }
 
     final sectors = _hudSectors.isNotEmpty
@@ -1058,33 +1175,42 @@ class _GameShellState extends State<GameShell> {
       from: _player.currentSectorId,
       to: sectorId,
       player: _player,
+      avoid: avoidSectors,
     );
     if (!plan.reachable) {
       _showError('No route to Sector #$sectorId.');
-      setState(() => _currentIndex = 0);
-      return;
+      if (showSectorTab) setState(() => _currentIndex = _tabSector);
+      return 0;
     }
 
     final run = plan.runWith(_player.energy);
     if (!run.moved) {
       _showError('Not enough energy to leave this sector.');
-      setState(() => _currentIndex = 0);
-      return;
+      if (showSectorTab) setState(() => _currentIndex = _tabSector);
+      return 0;
     }
 
     final origin = _player.currentSectorId;
     // Show the destination screen before moving, so the pilot watches the
     // journey rather than arriving to find it already over.
-    setState(() => _currentIndex = 0);
+    if (showSectorTab) setState(() => _currentIndex = _tabSector);
     _travelling = true;
+    var landed = 0;
     try {
       var expected = origin;
-      var landed = 0;
       // One beat on the origin sector before the first hop, so the screen is
       // not still settling when the ship leaves.
       await Future.delayed(travelHopPause);
       for (final hop in run.hops) {
-        if (!mounted) return;
+        if (!mounted) return landed;
+        // Defensive: `findPathAvoiding` falls back to the plain path when
+        // every route crosses avoided space, so the path itself is not the
+        // guarantee. The avoid list is a hard rule, not a preference.
+        if (avoidSectors.contains(hop.sectorId)) {
+          _showError(
+              'Sector #${hop.sectorId} is on your avoid list - course stopped.');
+          break;
+        }
         // Rebased on the live player every hop, not chained from a snapshot:
         // a trade or a payout during the pause must not be overwritten by the
         // next hop. A change of position means somebody else moved us, and the
@@ -1102,6 +1228,13 @@ class _GameShellState extends State<GameShell> {
             _player.spendEnergy(hop.energyCost).warpTo(hop.sectorId));
         expected = hop.sectorId;
         landed++;
+        onArrive?.call(hop.sectorId);
+        // The autopilot must not fly through a hostile to reach a target two
+        // hops away: the stop rule is about the journey, not just the end.
+        if (guardHostiles && _hostileInSector()) {
+          _showError('Hostile pilot in Sector #$expected - course stopped.');
+          break;
+        }
         if (landed < run.hops.length) {
           await Future.delayed(travelHopPause);
         }
@@ -1121,6 +1254,441 @@ class _GameShellState extends State<GameShell> {
     } finally {
       _travelling = false;
     }
+    return landed;
+  }
+
+  // ── Explore autopilot ───────────────────────────────────────────────
+
+  /// Starts a run. One at a time; the guard is here, not on the button,
+  /// because two runs would share one player.
+  Future<void> _startExplore(ExplorePolicy policy, ExploreRules rules) async {
+    if (_exploreRunning) return;
+    if (!EnergyService.canMove(_player)) {
+      _showError('Retract the Solar Array before exploring.');
+      return;
+    }
+    final sectors = await UniverseStorage.instance.loadUniverse();
+    if (!mounted) return;
+
+    final start = _player;
+    final visitedAtStart = {
+      ...SectorKnowledgeService.instance.visitedSectors,
+      start.currentSectorId,
+    };
+    setState(() {
+      _exploreRunning = true;
+      _exploreStopRequested = false;
+      _explorePolicy = policy;
+      _exploreRules = rules;
+      _exploreSummary = null;
+    });
+
+    // Sectors this run has been in. The pilot log records arrivals too, but
+    // its write is fire-and-forget, so a run that trusted it alone could pick
+    // the sector it just left and ping-pong 1 -> 2 -> 1. The run's own memory
+    // cannot lag.
+    final runVisited = <int>{_player.currentSectorId};
+    ExploreStopReason? stop;
+    try {
+      while (mounted && !_exploreStopRequested) {
+        setState(() => _exploreSummary =
+            _exploreSummaryOf(start, visitedAtStart, sectors, stop: null));
+
+        // Fuel before the energy stop rule: the reserve is only a reserve if
+        // it is checked against a reachable emporium first.
+        if (ExploreService.shouldRefuel(player: _player, rules: rules)) {
+          final refuelStop = await _autoRefuel(rules, sectors);
+          if (refuelStop != null) {
+            stop = refuelStop;
+            break;
+          }
+          continue;
+        }
+
+        stop = ExploreService.stopReason(
+          player: _player,
+          rules: rules,
+          steps: _exploreSummary?.steps ?? 0,
+          hostileInSector: _hostileInSector(),
+        );
+        if (stop != null) {
+          // A hostile already in the sector (for example at the start of the
+          // run) obeys the same "If engaged" response as one met in transit.
+          if (stop.kind == ExploreStop.hostile) {
+            stop = await _respondToEngagement(rules);
+          }
+          break;
+        }
+
+        final target = ExploreService.nextTarget(
+          sectors: sectors,
+          knowledge: SectorKnowledgeService.instance.all,
+          currentSectorId: _player.currentSectorId,
+          policy: policy,
+          avoidSectors: rules.avoidSectors,
+          extraVisited: runVisited,
+          nowTick: GameClock.tick,
+        );
+        if (target == null) {
+          // Nothing new to chart. A trading autopilot keeps flying its
+          // circuit: the run is "move and trade until I stop it", and an
+          // empty frontier is not a reason to end it. Without trading there
+          // is genuinely nothing to do, and the report says so.
+          if (rules.autoTrade) {
+            var next = _nextTradingSector(sectors);
+            if (next == _player.currentSectorId) {
+              final trade = await _autoTradeHere(sectors, rules);
+              if (trade.lines > 0) {
+                await Future.delayed(exploreStepPause);
+                continue;
+              }
+              // This port is done; look for any other port before stopping.
+              next = _nextTradingSector(sectors,
+                  exclude: {_player.currentSectorId});
+            }
+            if (next == null) {
+              stop = const ExploreStopReason(
+                  ExploreStop.noTargets,
+                  'No known trade to work - every port is out of stock, '
+                  'demand, or reach');
+              break;
+            }
+            if (next == _player.currentSectorId) {
+              stop = const ExploreStopReason(
+                  ExploreStop.noTargets, 'No other port to move to');
+              break;
+            }
+            final landed = await _travelCourse(
+              next,
+              showSectorTab: false,
+              guardHostiles: rules.stopOnHostile,
+              avoidSectors: rules.avoidSectors,
+              onArrive: runVisited.add,
+            );
+            if (!mounted) return;
+            if (landed == 0) {
+              stop = const ExploreStopReason(ExploreStop.blocked,
+                  'Could not reach the next port to trade at');
+              break;
+            }
+            await _autoTradeHere(sectors, rules);
+            await Future.delayed(exploreStepPause);
+            continue;
+          }
+          final visited = {
+            ...SectorKnowledgeService.instance.visitedSectors,
+            _player.currentSectorId,
+          };
+          final frontier =
+              ExploreService.frontier(sectors: sectors, visited: visited);
+          final blocked = frontier.isNotEmpty &&
+              frontier.every(rules.avoidSectors.contains);
+          stop = ExploreStopReason(
+            ExploreStop.noTargets,
+            blocked
+                ? 'Every frontier sector is on your avoid list'
+                : 'Nothing left to chart',
+          );
+          break;
+        }
+
+        final before = _player.currentSectorId;
+        final landed = await _travelCourse(target.sectorId,
+            showSectorTab: false,
+            guardHostiles: rules.stopOnHostile,
+            onArrive: runVisited.add);
+        if (!mounted) return;
+        if (landed == 0 && _player.currentSectorId == before) {
+          stop = ExploreStopReason(
+            _player.energy <= rules.energyFloor
+                ? ExploreStop.energy
+                : ExploreStop.blocked,
+            _player.energy <= rules.energyFloor
+                ? 'Energy at ${_player.energy} - refuel before exploring'
+                : 'Could not reach Sector #${target.sectorId}',
+          );
+          break;
+        }
+
+        if (rules.autoTrade) {
+          await _autoTradeHere(sectors, rules);
+        }
+
+        if (rules.stopOnHostile && _hostileInSector()) {
+          stop = await _respondToEngagement(rules);
+          break;
+        }
+        await Future.delayed(exploreStepPause);
+      }
+    } finally {
+      // Do not `return` from a finally: that would swallow any exception the
+      // run threw. Only publish when the widget is still mounted.
+      if (mounted) {
+        final finalStop = stop ??
+            const ExploreStopReason(ExploreStop.manual, 'Stopped by pilot');
+        final summary =
+            _exploreSummaryOf(start, visitedAtStart, sectors, stop: finalStop);
+        setState(() {
+          _exploreRunning = false;
+          _exploreSummary = summary;
+        });
+        ActionLogProvider.global.info(
+          'Explore finished at Sector #${summary.currentSectorId}: '
+          '${summary.steps} charted, ${summary.portsFound.length} port(s), '
+          '${summary.creditsDelta >= 0 ? '+' : ''}${summary.creditsDelta} cr '
+          '(${finalStop.message})',
+        );
+      }
+    }
+  }
+
+  /// Acts on the "If engaged" rule, then ends the run.
+  ///
+  /// The decision itself is [ExploreService.planEngagement]; this only flies
+  /// the ship when the plan names a destination. Retreat and relocate move the
+  /// ship before stopping: continuing to explore after a fight would be
+  /// choosing to stay in one. They use the normal travel course (without the
+  /// hostile guard, or a retreat through a picket could never leave), and
+  /// honour the avoid list like any other movement.
+  Future<ExploreStopReason> _respondToEngagement(ExploreRules rules) async {
+    final plan = ExploreService.planEngagement(
+      rules: rules,
+      currentSectorId: _player.currentSectorId,
+      previousSectorId: _player.previousSectorId,
+    );
+    final destination = plan.destinationSectorId;
+    if (destination != null) {
+      await _travelCourse(
+        destination,
+        showSectorTab: false,
+        avoidSectors: rules.avoidSectors,
+      );
+    }
+    return plan.reason;
+  }
+
+  /// Flies to the chosen hardware emporium and buys fuel.
+  ///
+  /// Returns null on success, or the reason the run has to stop instead. Uses
+  /// [EnergyService.refuel], the same call the emporium shop uses, so the
+  /// autopilot cannot get a better price or bypass the credit check. Also
+  /// enforces the same service-refusal rule as the Hardware Emporium screen:
+  /// a faction that denies the pilot service at [Port.hostileServiceThreshold]
+  /// will not sell them fuel either.
+  Future<ExploreStopReason?> _autoRefuel(
+      ExploreRules rules, List<Sector> sectors) async {
+    final emporiumId = rules.refuelEmporiumId;
+    if (emporiumId == null) return null;
+
+    Sector? emporiumSector;
+    for (final sector in sectors) {
+      if (sector.id == emporiumId) {
+        emporiumSector = sector;
+        break;
+      }
+    }
+    final emporiumPort = emporiumSector?.port;
+    if (emporiumPort == null || !emporiumPort.isHardwareEmporium) {
+      return ExploreStopReason(
+          ExploreStop.blocked, 'No hardware emporium at Sector #$emporiumId');
+    }
+    final standing = _player.standingAt(emporiumPort);
+    if (emporiumPort.deniesServiceTo(standing)) {
+      return ExploreStopReason(
+        ExploreStop.blocked,
+        'Emporium at Sector #$emporiumId refuses service (standing $standing, '
+        'needs above ${Port.hostileServiceThreshold})',
+      );
+    }
+
+    if (_player.currentSectorId != emporiumId) {
+      await _travelCourse(
+        emporiumId,
+        showSectorTab: false,
+        guardHostiles: rules.stopOnHostile,
+        // It is the destination; an avoid entry must not veto the place you
+        // chose to refuel at.
+        avoidSectors: rules.avoidSectors.difference({emporiumId}),
+      );
+      if (!mounted) {
+        return const ExploreStopReason(ExploreStop.manual, 'Stopped');
+      }
+    }
+    if (_player.currentSectorId != emporiumId) {
+      return ExploreStopReason(ExploreStop.blocked,
+          'Stopped short of the refuelling emporium at Sector #$emporiumId');
+    }
+
+    final result = EnergyService.refuel(_player);
+    if (result.unitsAdded <= 0) {
+      return const ExploreStopReason(
+          ExploreStop.energy, 'No fuel could be bought - out of credits?');
+    }
+    await _updatePlayer(result.player);
+    ActionLogProvider.global.info(
+      'Auto-refuel at Sector #$emporiumId: +${result.unitsAdded} energy '
+      'for ${result.creditsSpent} cr',
+    );
+    return null;
+  }
+
+  ExploreSummary _exploreSummaryOf(
+    Player start,
+    Set<int> visitedAtStart,
+    List<Sector> sectors, {
+    required ExploreStopReason? stop,
+  }) {
+    return ExploreService.summarise(
+      start: start,
+      now: _player,
+      startSectorId: start.currentSectorId,
+      visitedAtStart: visitedAtStart,
+      // The arrival itself may not be in the log yet (the shell records it
+      // fire-and-forget), so the sector the player is standing in is added.
+      visitedNow: {
+        ...SectorKnowledgeService.instance.visitedSectors,
+        _player.currentSectorId,
+      },
+      sectors: sectors,
+      stop: stop,
+    );
+  }
+
+  void _stopExplore() {
+    _exploreStopRequested = true;
+    setState(() {});
+  }
+
+  /// True when something in this sector would fight the player.
+  ///
+  /// Reads the same hostility rule the NPC AI uses, plus a foreign drone
+  /// screen -- the autopilot must not walk into either just because it has
+  /// energy left.
+  bool _hostileInSector() {
+    final id = _player.currentSectorId;
+    for (final npc in _npcs) {
+      if (npc.isDestroyed || npc.currentSectorId != id) continue;
+      if (FactionHostility.areHostile(npc.faction, _player.faction)) {
+        return true;
+      }
+    }
+    final sector = _currentHudSector;
+    if (sector != null &&
+        sector.hasDroneScreen &&
+        sector.sectorDroneOwner != _player.faction) {
+      return true;
+    }
+    return false;
+  }
+
+  /// Where a trading run should fly next when there is nothing to chart.
+  ///
+  /// Sells first (the best known buyer for what is aboard), then the best
+  /// place to buy. Returns the current sector when that is the answer -- the
+  /// caller trades in place and only then asks again with it excluded.
+  int? _nextTradingSector(List<Sector> sectors, {Set<int> exclude = const {}}) {
+    final holds = (_player.maxCargo - _player.cargoUsed).clamp(1, 1 << 20);
+    final pairs = PortPairFinderService.findPairs(
+      sectors: sectors,
+      currentSectorId: _player.currentSectorId,
+      knowledge: SectorKnowledgeService.instance.all,
+      knownIntelOnly: true,
+      player: _player,
+    );
+
+    if (_player.cargoUsed > 0) {
+      int? buyer;
+      var bestPrice = 0.0;
+      for (final pair in pairs) {
+        for (final leg in pair.legs) {
+          if ((_player.cargo[leg.commodity] ?? 0) <= 0) continue;
+          if (leg.target.sectorId == _player.currentSectorId) continue;
+          if (exclude.contains(leg.target.sectorId)) continue;
+          if (leg.unitRevenue > bestPrice) {
+            bestPrice = leg.unitRevenue;
+            buyer = leg.target.sectorId;
+          }
+        }
+      }
+      if (buyer != null) return buyer;
+    }
+
+    final best = PortPairFinderService.bestTradeFromPairs(
+      pairs: pairs
+          .where((p) =>
+              !exclude.contains(p.portA.sectorId) &&
+              !exclude.contains(p.portB.sectorId))
+          .toList(),
+      sectors: sectors,
+      currentSectorId: _player.currentSectorId,
+      availableHolds: holds,
+      credits: _player.credits,
+    );
+    return best?.leg.source.sectorId;
+  }
+
+  /// Sells what the current port wants and buys only toward a known buyer.
+  ///
+  /// Uses [AutoTradeService] for the arithmetic so the exploring autopilot and
+  /// the trade-route executor cannot drift. The bid book is built from quotes
+  /// the pilot may see, so a trade is never justified by a price across a fog
+  /// boundary.
+  Future<({int lines, String? reason})> _autoTradeHere(
+      List<Sector> sectors, ExploreRules rules) async {
+    Sector? here;
+    for (final sector in sectors) {
+      if (sector.id == _player.currentSectorId) {
+        here = sector;
+        break;
+      }
+    }
+    final port = here?.port;
+    if (here == null || port == null) {
+      return (lines: 0, reason: 'no port in this sector');
+    }
+
+    final quotes = PortPairFinderService.quotesFor(
+      sectors: sectors,
+      currentSectorId: _player.currentSectorId,
+      knowledge: SectorKnowledgeService.instance.all,
+      knownIntelOnly: true,
+      player: _player,
+    );
+    final bestBids = <String, double>{};
+    for (final quote in quotes) {
+      if (quote.sectorId == _player.currentSectorId) continue;
+      for (final commodity in quote.buyPrices.keys) {
+        final bid = quote.bidFor(commodity);
+        if (bid > (bestBids[commodity] ?? 0)) bestBids[commodity] = bid;
+      }
+    }
+
+    if (bestBids.isEmpty) {
+      return (lines: 0, reason: 'no known buyer for anything');
+    }
+    final plan = AutoTradeService.plan(
+      port: port,
+      player: _player,
+      bestBids: bestBids,
+      minMargin: rules.minTradeMargin.toDouble(),
+    );
+    if (plan.isEmpty) {
+      return (lines: 0, reason: 'nothing clears the margin');
+    }
+
+    final outcome = AutoTradeService.apply(port, _player, plan);
+    if (outcome.lines.isEmpty) {
+      return (lines: 0, reason: 'stock or credits ran out');
+    }
+    here.port = outcome.port;
+    await UniverseStorage.instance.saveSectors([here]);
+    await _updatePlayer(outcome.player);
+    ActionLogProvider.global.trade(
+      'Auto-trade at ${port.name}: '
+      '${outcome.lines.map((l) => '${l.buying ? 'bought' : 'sold'} ${l.units} ${l.commodity}').join(', ')} '
+      '(${outcome.creditsDelta >= 0 ? '+' : ''}${outcome.creditsDelta} cr)',
+    );
+    return (lines: outcome.lines.length, reason: null);
   }
 
   /// Pause in each sector during a plotted-course move, so each arrival is
@@ -1132,7 +1700,7 @@ class _GameShellState extends State<GameShell> {
   void _openPlanet() {
     AudioService.instance.playSfx('assets/sfx/land.ogg');
     setState(() {
-      _currentIndex = 5;
+      _currentIndex = _tabPlanet;
       _planetKey = UniqueKey();
     });
   }
@@ -1233,11 +1801,11 @@ class _GameShellState extends State<GameShell> {
           const SizedBox(width: 8),
           IconButton(
             icon: Icon(
-              _currentIndex == 6
+              _currentIndex == _tabSettings
                   ? Icons.settings_rounded
                   : Icons.settings_outlined,
             ),
-            onPressed: () => setState(() => _currentIndex = 6),
+            onPressed: () => setState(() => _currentIndex = _tabSettings),
             tooltip: 'Settings',
           ),
           IconButton(
@@ -1271,10 +1839,13 @@ class _GameShellState extends State<GameShell> {
                       player: _player,
                       onPlayerUpdate: _updatePlayer,
                       onRefreshNpcs: _reloadNpcs,
-                      onOpenPort: () => setState(() => _currentIndex = 4),
+                      onOpenPort: () =>
+                          setState(() => _currentIndex = _tabPort),
                       onOpenPlanet: _openPlanet,
                       fedSpaceEnd: _settings.fedSpaceEnd,
                       settings: _settings,
+                      exploring: _exploreRunning,
+                      onStopExplore: _stopExplore,
                     ),
                     GalaxyMap(
                       key: _galaxyMapKey,
@@ -1282,6 +1853,7 @@ class _GameShellState extends State<GameShell> {
                       currentSectorId: _player.currentSectorId,
                       onSectorSelected: _onSectorSelected,
                       playerId: _player.id,
+                      fogOfWar: _settings.fogOfWar,
                     ),
                     ShipStatusView(
                         key: _shipStatusKey,
@@ -1309,6 +1881,22 @@ class _GameShellState extends State<GameShell> {
                       planetTradingEnabled: _settings.planetTradingEnabled,
                       worldCap: _settings.planetsPerSector,
                       onExitToSector: _goToSectorTab,
+                    ),
+                    ExploreScreen(
+                      player: _player,
+                      sectors: _hudSectors,
+                      running: _exploreRunning,
+                      summary: _exploreSummary,
+                      policy: _explorePolicy,
+                      rules: _exploreRules,
+                      settings: _settings,
+                      onStart: _startExplore,
+                      onStop: _stopExplore,
+                      onPolicyChanged: (policy) =>
+                          setState(() => _explorePolicy = policy),
+                      onRulesChanged: (rules) =>
+                          setState(() => _exploreRules = rules),
+                      onSettingsChanged: _handleSettingsChanged,
                     ),
                     SettingsScreen(
                       key: ValueKey('settings_${_settings.seed}'),
@@ -1342,12 +1930,13 @@ class _GameShellState extends State<GameShell> {
         ],
       ),
       bottomNavigationBar: NavigationBar(
-        selectedIndex: _currentIndex < 6 ? _currentIndex : 0,
+        selectedIndex: _navIndex,
         onDestinationSelected: (index) => setState(() {
           _currentIndex = index;
-          if (index == 3) _computerKey = UniqueKey();
-          if (index == 5) _planetKey = UniqueKey();
-          _tickService.playerDocked = (index == 4 || index == 5);
+          if (index == _tabComputer) _computerKey = UniqueKey();
+          if (index == _tabPlanet) _planetKey = UniqueKey();
+          _tickService.playerDocked =
+              (index == _tabPort || index == _tabPlanet);
         }),
         destinations: const [
           NavigationDestination(
@@ -1379,6 +1968,11 @@ class _GameShellState extends State<GameShell> {
             icon: Icon(Icons.public_outlined),
             selectedIcon: Icon(Icons.public_rounded),
             label: 'Planet',
+          ),
+          NavigationDestination(
+            icon: Icon(Icons.explore_outlined),
+            selectedIcon: Icon(Icons.explore_rounded),
+            label: 'Explore',
           ),
         ],
       ),
@@ -1443,12 +2037,13 @@ class _GameShellState extends State<GameShell> {
                       // cannot fit the full labelled rail.
                       scrollable: true,
                       minWidth: 88,
-                      selectedIndex: _currentIndex < 6 ? _currentIndex : 0,
+                      selectedIndex: _navIndex,
                       onDestinationSelected: (index) => setState(() {
                         _currentIndex = index;
-                        if (index == 3) _computerKey = UniqueKey();
-                        if (index == 5) _planetKey = UniqueKey();
-                        _tickService.playerDocked = (index == 4 || index == 5);
+                        if (index == _tabComputer) _computerKey = UniqueKey();
+                        if (index == _tabPlanet) _planetKey = UniqueKey();
+                        _tickService.playerDocked =
+                            (index == _tabPort || index == _tabPlanet);
                       }),
                       labelType: NavigationRailLabelType.all,
                       destinations: const [
@@ -1482,6 +2077,11 @@ class _GameShellState extends State<GameShell> {
                           selectedIcon: Icon(Icons.public_rounded),
                           label: Text('Planet'),
                         ),
+                        NavigationRailDestination(
+                          icon: Icon(Icons.explore_outlined),
+                          selectedIcon: Icon(Icons.explore_rounded),
+                          label: Text('Explore'),
+                        ),
                       ],
                     ),
                   ),
@@ -1491,9 +2091,10 @@ class _GameShellState extends State<GameShell> {
                     width: double.infinity,
                     height: 48,
                     child: TextButton.icon(
-                      onPressed: () => setState(() => _currentIndex = 6),
+                      onPressed: () =>
+                          setState(() => _currentIndex = _tabSettings),
                       icon: Icon(
-                        _currentIndex == 6
+                        _currentIndex == _tabSettings
                             ? Icons.settings_rounded
                             : Icons.settings_outlined,
                         size: 18,
@@ -1548,10 +2149,13 @@ class _GameShellState extends State<GameShell> {
                             player: _player,
                             onPlayerUpdate: _updatePlayer,
                             onRefreshNpcs: _reloadNpcs,
-                            onOpenPort: () => setState(() => _currentIndex = 4),
+                            onOpenPort: () =>
+                                setState(() => _currentIndex = _tabPort),
                             onOpenPlanet: _openPlanet,
                             fedSpaceEnd: _settings.fedSpaceEnd,
                             settings: _settings,
+                            exploring: _exploreRunning,
+                            onStopExplore: _stopExplore,
                           ),
                           GalaxyMap(
                             key: _galaxyMapKey,
@@ -1559,6 +2163,7 @@ class _GameShellState extends State<GameShell> {
                             currentSectorId: _player.currentSectorId,
                             onSectorSelected: _onSectorSelected,
                             playerId: _player.id,
+                            fogOfWar: _settings.fogOfWar,
                           ),
                           ShipStatusView(
                               key: _shipStatusKey,
@@ -1588,6 +2193,22 @@ class _GameShellState extends State<GameShell> {
                                 _settings.planetTradingEnabled,
                             worldCap: _settings.planetsPerSector,
                             onExitToSector: _goToSectorTab,
+                          ),
+                          ExploreScreen(
+                            player: _player,
+                            sectors: _hudSectors,
+                            running: _exploreRunning,
+                            summary: _exploreSummary,
+                            policy: _explorePolicy,
+                            rules: _exploreRules,
+                            settings: _settings,
+                            onStart: _startExplore,
+                            onStop: _stopExplore,
+                            onPolicyChanged: (policy) =>
+                                setState(() => _explorePolicy = policy),
+                            onRulesChanged: (rules) =>
+                                setState(() => _exploreRules = rules),
+                            onSettingsChanged: _handleSettingsChanged,
                           ),
                           SettingsScreen(
                             key: ValueKey('settings_${_settings.seed}'),

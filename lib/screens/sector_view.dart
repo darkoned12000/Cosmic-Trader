@@ -31,6 +31,14 @@ class SectorView extends StatefulWidget {
   /// Universe settings for post-death clone reissue in player combat.
   final GameSettings settings;
 
+  /// True while the exploring autopilot is running, so the sector screen can
+  /// offer a stop control. The run happens on other tabs, which is exactly why
+  /// the stop has to be somewhere the pilot already is.
+  final bool exploring;
+
+  /// Stops the autopilot. Null when the host has no autopilot.
+  final VoidCallback? onStopExplore;
+
   const SectorView({
     super.key,
     required this.player,
@@ -41,6 +49,8 @@ class SectorView extends StatefulWidget {
     this.onRefreshNpcs,
     this.fedSpaceEnd = 0,
     required this.settings,
+    this.exploring = false,
+    this.onStopExplore,
   });
 
   @override
@@ -744,7 +754,7 @@ class _SectorViewState extends State<SectorView> {
   /// when it was mounted inline. A widget that both draws the offer and commits it
   /// would be a second implementation of the deploy rule.
   Widget _sectorActionsButton({double? width}) {
-    return SectorActionsButton(
+    final actions = SectorActionsButton(
       sector: _currentSector!,
       readPlayer: () => _player,
       npcs: _npcsInSector,
@@ -756,6 +766,23 @@ class _SectorViewState extends State<SectorView> {
       width: width,
       fedSpaceEnd: widget.fedSpaceEnd,
     );
+    if (!widget.exploring) return actions;
+    final stop = OutlinedButton.icon(
+      onPressed: widget.onStopExplore,
+      icon: const Icon(Icons.stop_circle_outlined, size: 18),
+      label: const Text('Stop Auto-Explore'),
+      style: OutlinedButton.styleFrom(
+        foregroundColor: Colors.redAccent,
+        side: BorderSide(color: Colors.redAccent.withValues(alpha: 0.6)),
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      ),
+    );
+    final column = Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [actions, const SizedBox(height: 8), stop],
+    );
+    return width == null ? column : SizedBox(width: width, child: column);
   }
 
   /// The pilot's log for the current sector, mounted in all three layouts.

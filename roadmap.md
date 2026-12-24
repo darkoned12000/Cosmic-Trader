@@ -2,8 +2,8 @@
 
 > Living roadmap for Tradewars 2050. This document consolidates `README.md`, `AGENTS.md`, `planets.md`, and active design goals into one trackable plan.
 
-**Last updated:** 2026-12-03  
-**Last reviewed against codebase:** 2026-12-03 (`cosmic-trader` repo; status notes below reflect code present, not full playtest sign-off)  
+**Last updated:** 2026-12-24  
+**Last reviewed against codebase:** 2026-12-24 (`cosmic-trader` repo; status notes below reflect code present, not full playtest sign-off)  
 **Status:** Active development — core loop playable, many systems in place, major depth systems planned.
 
 ---
@@ -74,6 +74,7 @@ This table clarifies where ideas come from so we don't lose track.
 - [x] **Port systems** — Ownership, haggling, defense levels, management screen, mini-games, hardware emporium. **[TW][2050]**
 - [x] **Intel/comms scaffolding** — Action log, communications panel, sector knowledge model, exploration storage, port report, faction rankings. **[SWATH][2050]**
 - [x] **Energy-based action economy** — Ship energy/maxEnergy, refuel, solar array recharge, engine-aware warp/scan costs; legacy `turns` saves migrated. **[2050]**
+- [x] **Explore autopilot and trade automation** — Explore console with policies, guardrails, plan preview, auto-refuel, Stop/Retreat/Relocate and run report; trade-while-exploring; two-port route planner/executor with guardrails, speed control, Trade Run Report, and Trade Finder route saving; shared `AutoTradeService`/`TradeRouteService` maths. **[SWATH][2050]**
 - [x] **Settings/audio/video/font/dev tools** — Theme presets, audio, video, font settings, profiler/resource overlay. **[2050]**
 
 ### Partial / Scaffolded [~]
@@ -84,7 +85,7 @@ This table clarifies where ideas come from so we don't lose track.
 - [~] **Communications** — Panel exists; real chat/mail/quest systems not fully implemented. **[TW][2050]**
 - [~] **Planet system** — Planet model/screen, colonization, production, citadel leveling, and timed construction are present; invasion combat/automation and some design phases remain. **[TW][2050]**
 - [~] **Faction standing** — Model exists; reputation changes/UI/consequences incomplete. **[TW][2050]**
-- [~] **Testing/quality** — Good unit/widget coverage exists (1400+ tests), but no CI pipeline and coverage is uneven across UI/simulation systems. **[2050]**
+- [~] **Testing/quality** — Good unit/widget coverage exists (1,728 tests across 155 test files), including shell-level autopilot and trade-route executor coverage, but no CI pipeline and coverage is uneven across UI/simulation systems. **[2050]**
 
 ---
 
@@ -106,11 +107,21 @@ This table clarifies where ideas come from so we don't lose track.
 
 - [ ] Remove or repurpose unused `lib/core/theme.dart` (`TWTheme`). **[2050]**
 - [~] Extract repeated UI patterns into shared widgets/components (cards, stat bars, pills, section headers). **[2050]** Shared widget library exists (`PanelCard`, `StatBar`, `HudPill`, `DataTableShell`); adoption is ongoing across remaining screens.
-- [ ] Reconcile README/AGENTS/roadmap drift (port management status, feature counts, etc.). **[2050]**
+- [~] Reconcile README/AGENTS/roadmap drift (port management status, feature counts, etc.). **[2050]** 2026-12-24 update refreshed the automation, trading, fog-of-war and test-count sections; a full sweep of remaining sections is still worthwhile.
 - [ ] Add save migration/versioning strategy for JSON models (`schemaVersion`, migration helpers). **[2050]**
 - [ ] Audit persistence boundaries (when to save player/universe/npcs/settings; avoid stale overwrites). **[2050]**
 - [ ] Add deterministic test fixtures for universe generation/combat/trade. **[2050]**
 - [ ] Review performance hotspots (galaxy map, tick service, large universe sizes). **[2050]**
+
+### Recent Work (2026-12-24)
+
+- [x] **Explore autopilot (Phase 1.4) completed** — dedicated Explore tab and console; policies (Coverage/Safest/Profit/Avoid hazards); guardrails (energy reserve, hull/shield floors, hostile stop, cargo, credits target, step quota, typed/Danger/homeworld avoid list); simulated plan preview; auto-refuel at charted Hardware Emporiums with service-refusal check; Stop/Retreat/Relocate engagement handling (including starting in a hostile sector and missing-fallback messages); run report; in-run trading fallback when the frontier is exhausted. The run lives in `GameShell` so switching tabs does not stop it, and the Sector screen carries a red Stop Auto-Explore while running. **[SWATH][2050]**
+- [x] **Fog of war toggle** — persisted `GameSettings.fogOfWar` (default true) driving the Galaxy Map and its detail panels, with a switch on the Explore console. It is display-only and never rewrites the pilot log; other knowledge-gated surfaces keep their own rules. **[2050]**
+- [x] **Trade route planner and executor (Phase 1.5)** — `TradeRouteService.legs`/`preview` quote per-port standing, nullable stock (`null` unknown / `0` sold out), risk level and intel warnings; `TradeRouteService.guardrail` is the pure between-cycle stop rule (hull, shield, hostile, runtime, live-price min profit); `TradeRouteWidget` renders the preview and guardrail controls; the executor shares `AutoTradeService`, honours `TradeSpeed` pacing, and ends with a per-cycle Trade Run Report. The Trade Finder can save a pair as a saved route. **[SWATH][2050]**
+- [x] **One trade rule for automation** — `AutoTradeService` is used by both the trade-route executor and the explore autopilot: `commodities` filter and `holdsCap` on both `plan` and `apply`; exact line-cost rounding via the shared affordability helper; per-port standing via `Player.standingAt`; owner-fee parity (owner exempt, fees on buys and sells) shared with `PortTradeView`; sell-side port-purse clamp; service refusal at `Port.hostileServiceThreshold` in `plan`, `apply` and `_autoRefuel`. `_tradeAtPort` and `_clearCargoForRoute` no longer carry private trade loops. **[2050]**
+- [x] **Trade Finder / intel fixes** — `PortPairFinderService` accepts an optional `Player` and prices each live/no-snapshot quote per port with `player.standingAt(port)`; stored intel prices captured at neutral standing are re-priced with current standing; `visitedNoSnapshot` quotes live stock with `stockKnown: true`; `TradeLeg` uses `null` for unknown stock and `0` for known empty. **[SWATH][2050]**
+- [x] **Shell test coverage and seams** — `pumpExploreShell` helper, `SettingsStorage.forTesting`/`instanceForTest`, and shell tests for auto-refuel (success, no-credits, service refusal), hostile stop at target/start, Retreat/Relocate/no-fallback/no-previous-sector, guardrail stop, mid-run min-profit guardrail, Trade Run Report P&L/cycles, executor trade path, pre-run cargo handling and fog settings round-trip. **[2050]**
+- [x] **Lint/format cleanup** — cleared all non-deprecation `flutter analyze` infos in the touched code (including the `return`-in-`finally` in the explore run) and formatted touched files. **[2050]**
 
 ### Recent Fixes / Polish (2026-12-03)
 
@@ -165,38 +176,38 @@ This table clarifies where ideas come from so we don't lose track.
 
 ### 1.4 Auto-Explore / ZTM-Like Exploration
 
-- [ ] Define exploration automation as in-game "Autopilot" with strict guardrails. **[SWATH][2050]**
-- [ ] Auto-explore mode: visit unknown adjacent sectors, record intel, stop on rules. **[SWATH]**
-- [ ] Stop conditions: low energy, low hull/shields, hostile detected, cargo full, credits threshold, manual cancel. **[SWATH][2050]**
-- [ ] Exploration policies: safest, fastest map coverage, profit-aware, avoid hazards. **[2050]**
-- [ ] Auto-explore summary report: sectors scanned, ports found, hazards found, profit, damage. **[SWATH]**
-- [ ] Visual path/queue preview before starting automation. **[2050]**
-- [~] Add "fog of war" option: unexplored sectors hidden/unknown until visited/scanned. **[2050]**
-  - [~] Galaxy map tracks visited sectors and shows an unknown-sector detail panel for unvisited sectors.
-  - [ ] Add a user-facing fog-of-war toggle/setting and apply consistently across galaxy/tactical views.
+- [x] Define exploration automation as in-game "Autopilot" with strict guardrails. **[SWATH][2050]**
+- [x] Auto-explore mode: visit unknown adjacent sectors, record intel, stop on rules. **[SWATH]**
+- [x] Stop conditions: low energy, low hull/shields, hostile detected, cargo full, credits threshold, manual cancel. **[SWATH][2050]** With an auto-refuel break-off to a charted hardware emporium, and a Stop/Retreat/Relocate response when engaged.
+- [x] Exploration policies: safest, fastest map coverage, profit-aware, avoid hazards. **[2050]**
+- [x] Auto-explore summary report: sectors scanned, ports found, hazards found, profit, damage. **[SWATH]**
+- [x] Visual path/queue preview before starting automation. **[2050]**
+- [x] Add "fog of war" option: unexplored sectors hidden/unknown until visited/scanned. **[2050]**
+  - [x] Galaxy map tracks visited sectors and shows an unknown-sector detail panel for unvisited sectors.
+  - [x] Add a user-facing fog-of-war toggle/setting and apply consistently across galaxy/tactical views. The toggle lives on the Explore console and persists in settings. It is a **display option for the Galaxy Map and its detail panels only**: it never rewrites the pilot log. Knowledge-gated surfaces elsewhere (Navigation Computer, Port Report, Trade Finder, Bubble Finder) already read the pilot log and keep their own fog rules, so turning the map fog off does not reveal intel to them. The tactical view is a one-sector local display of adjacency, which is public knowledge either way.
 
 ### 1.5 Auto-Trade & Trade-While-Exploring
 
 - [~] Trade route planner: select A/B ports, commodity, max cargo, expected profit. **[SWATH]**
   - [x] Port UI `TRADE ROUTE` section (between Trade/Extras): lookup destination by sector #, commodity selection, 2-way preview with supply/demand amounts and profit/unit.
   - [x] Save/remove route on player (`PortTradeRoute` model, persisted in player JSON); visible when docked at either route end.
-  - [ ] Select A/B from Port Pair Finder / Port Report / Galaxy Map (not just manual sector #).
-  - [ ] Route risk/profit-per-turn preview and stale-intel warnings.
+  - [~] Select A/B from Port Pair Finder / Port Report / Galaxy Map (not just manual sector #). The Trade Finder saves a pair as a route; Port Report and Galaxy Map selection are still to come.
+  - [x] Route risk/profit-per-turn preview and stale-intel warnings. Live per-port standing, stock-capped profit, sold-out warnings, and the pure `TradeRouteService.guardrail` live-price stop rule are in place.
 - [~] Auto-trade executor with guardrails (max runs, min profit, stop on hostile/damage/price change). **[SWATH][2050]**
   - [x] MVP execution from Port screen: configurable holds, iterations or run-until-can't-trade, cancel-after-cycle.
   - [x] Real game-step loop: dock/undock tab changes, hop-by-hop warp with energy consumption, buy/sell at ports, return to start, completion/stop summary.
   - [x] Pre-run cargo handling: sell sellable cargo, donate unsellable cargo to port (with explicit forfeiture acknowledgment).
   - [x] Safety UX: pre-flight energy warning under iterations; explicit mid-route insufficient-energy/solar-array failure reasons.
-  - [ ] Guardrails: min profit, stop on hostile/damage/low hull/shields, price change, stock threshold, max runtime.
+  - [x] Guardrails: min profit, stop on hostile/damage/low hull/shields, price change, stock threshold, max runtime. The Explore autopilot has its own guardrail set (energy reserve, hull/shield floors, hostile, cargo, step quota) and shares `AutoTradeService` with this executor. The route executor now enforces min profit (against live prices), hull/shield floors, hostile detection and a runtime cap.
   - [ ] Strict hold/leg enforcement (all-or-nothing per leg option; currently partial fills allowed).
   - [ ] True UI-driven execution (drive actual trade UI/actions) vs current direct state mutation with visible pacing.
-  - [ ] Execution speed setting (Fast/Normal/Visible) and better ETA/cycle telemetry.
-- [ ] "Trade while exploring" mode: opportunistic buy/sell when profitable known ports encountered. **[2050]**
-- [ ] Route risk scoring (hostiles, hazards, port defenses, stale intel). **[2050]**
-- [ ] Profit/energy and profit/risk metrics in route UI. **[SWATH][2050]**
+  - [x] Execution speed setting (Fast/Normal/Visible) and better ETA/cycle telemetry. Speed scales the executor's pacing; the report carries per-cycle P&L.
+- [x] "Trade while exploring" mode: opportunistic buy/sell when profitable known ports encountered. **[2050]**
+- [x] Route risk scoring (hostiles, hazards, port defenses, stale intel). **[2050]**
+- [~] Profit/energy and profit/risk metrics in route UI. **[SWATH][2050]** Profit/energy and the risk level are shown; there is no single combined profit/risk number.
 - [~] Audit log for automated actions (what was bought/sold/moved and why). **[2050]**
   - [x] Basic Action Log entries for auto-trade buy/sell/warp/completion.
-  - [ ] Dedicated trade-run audit report (per cycle/leg totals, P&L, stops, errors).
+  - [x] Dedicated trade-run audit report (per cycle/leg totals, P&L, stops, errors).
 
 ---
 
@@ -385,10 +396,10 @@ This table clarifies where ideas come from so we don't lose track.
 
 - [~] Faction model/standing model exists. **[2050]**
 - [~] Track player faction standing changes from combat, trade, missions, port/planet actions. **[TW][2050]**
-  - [x] Standing/notoriety hooks exist for combat, port hacks/sabotage, port ownership/trades, and planet scans/claims (coverage should be audited as new systems land).
+  - [x] Standing/alignment hooks exist for combat, port hacks/sabotage, port ownership/trades, and planet scans/claims (coverage should be audited as new systems land).
   - [ ] Mission/quest-driven reputation changes.
 - [~] Player-facing faction reputation UI with thresholds and consequences. **[2050]**
-  - [~] Ship view displays notoriety and faction standing meters; no full thresholds/consequence/policy UI yet.
+  - [~] Ship view displays the alignment rank and faction standing meters; no full thresholds/consequence/policy UI yet.
 - [ ] Faction policies: tariffs, embargoes, bounties, escorts, safe passage. **[2050]**
 - [ ] Faction territory/influence visualization on galaxy map. **[2050]**
 - [ ] Dynamic faction relationships/economy effects. **[2050]**

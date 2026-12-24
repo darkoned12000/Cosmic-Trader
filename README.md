@@ -92,7 +92,7 @@ If you have any recommendations for changes let me know.
   ship classes at registration, then upgrade weapons, hull, shields, engines, and modules.
 - **Meet the factions** — begin with the Duran Hegemony, Vinari Collective, or Independent Traders
   Guild. Pirates roam the galaxy as a hostile NPC faction. Your actions influence faction standing
-  and notoriety, affecting prices, services, banking, and how other pilots treat you.
+  and alignment, affecting prices, services, banking, and how other pilots treat you.
 - **Face a living galaxy** — NPC pilots have distinct personalities, goals, and faces, and they
   keep the same face between sessions, so you can learn to recognise a ship before you know its
   name. They trade, bank, outfit ships, hunt bounties, hold borders, travel in convoys or pirate
@@ -111,7 +111,17 @@ If you have any recommendations for changes let me know.
 - **Take a break from trading** — try the lottery, hack port security, or play the frequency-jamming
   mini-game.
 - **Use your ship’s computer** — check port reports, rankings, faction lore, bounties, and economy
-  activity.
+  activity, or use the Navigation Computer, Trade Finder, and Bubble Finder to plan where to go.
+- **Let the autopilot explore** — the Explore tab charts the frontier with policies (coverage,
+  safest, profit, avoid hazards) and guardrails (energy reserve, hull/shield floors, hostile
+  Stop/Retreat/Relocate, cargo, credits target, avoid list), auto-refuels at charted Hardware
+  Emporiums, and can trade while exploring. The run survives tab switches and ends with a report.
+- **Automate a trade route** — save a pair from the Trade Finder (or set one up at a port), preview
+  its profit, energy and risk, then run cycles with guardrails (minimum profit, runtime, hull and
+  shield floors, hostile stop) and a speed setting. Each run ends with a per-cycle Trade Run Report,
+  and the same trade rules power the exploring autopilot.
+- **Control what the map reveals** — Fog of War is enabled by default and can be toggled on the
+  Explore tab; the setting persists across sessions and never rewrites your pilot log.
 - **Make your pilot your own** — pick a species and a starting look when you register, then tune
   the portrait axis by axis: build, face, hair, eyes, markings, expression, and backdrop. Colours
   are chosen separately from shapes, so a face is not limited to the three looks its silhouette
@@ -183,9 +193,9 @@ The roadmap is evolving alongside development. Current areas of work include:
   look. Art quality is the open item, along with optional player-supplied images.
 - **Ongoing polish and balance** — refine onboarding, combat and economy balance, and presentation.
 
-These are plans, not release-date promises. See [`planets.md`](planets.md) for the current planet
-system design and its implementation status, and [`player-avatar.md`](docs/player-avatar.md) for the
-pilot-portrait system.
+These are plans, not release-date promises. See [`roadmap.md`](roadmap.md) for the full roadmap,
+[`planets.md`](planets.md) for the current planet system design and its implementation status,
+and [`player-avatar.md`](docs/player-avatar.md) for the pilot-portrait system.
 
 ## Settings
 
