@@ -85,6 +85,16 @@ class GameSettings {
   /// Animation speed multiplier for tactical display effects (ping ripple, data scroll).
   final double tacticalDisplaySpeed;
 
+  /// Whether uncharted sectors are hidden on the galaxy map.
+  ///
+  /// On by default: the galaxy map has always withheld the contents of
+  /// unvisited sectors, so an off switch is a view option, not a reveal. When
+  /// off, the galaxy map and its detail panels show every sector as visited
+  /// without rewriting the pilot log. Other knowledge-gated surfaces
+  /// (Navigation Computer, Port Report, trade finders) keep reading the pilot
+  /// log: this toggle is a display option for the map, not a global reveal.
+  final bool fogOfWar;
+
   /// Multiplier on planet construction times. 1.0 is the designed pace, 0.5
   /// halves every build, and 0 makes levelling instant for players who would
   /// rather not wait at all.
@@ -170,6 +180,7 @@ class GameSettings {
     this.pirateDensity = 0.05,
     this.npcStartingCredits = 10000,
     this.tacticalDisplaySpeed = 0.5,
+    this.fogOfWar = true,
     this.constructionTimeScale = 1.0,
     this.fullscreen = false,
     this.windowScale = 0.75,
@@ -276,6 +287,7 @@ class GameSettings {
     double? pirateDensity,
     int? npcStartingCredits,
     double? tacticalDisplaySpeed,
+    bool? fogOfWar,
     double? constructionTimeScale,
     bool? fullscreen,
     double? windowScale,
@@ -328,6 +340,7 @@ class GameSettings {
       unlockAllShips: unlockAllShips ?? this.unlockAllShips,
       planetTradingEnabled: planetTradingEnabled ?? this.planetTradingEnabled,
       tacticalDisplaySpeed: tacticalDisplaySpeed ?? this.tacticalDisplaySpeed,
+      fogOfWar: fogOfWar ?? this.fogOfWar,
       constructionTimeScale:
           constructionTimeScale ?? this.constructionTimeScale,
       fullscreen: fullscreen ?? this.fullscreen,
@@ -382,6 +395,7 @@ class GameSettings {
       'pirateDensity': pirateDensity,
       'npcStartingCredits': npcStartingCredits,
       'tacticalDisplaySpeed': tacticalDisplaySpeed,
+      'fogOfWar': fogOfWar,
       'constructionTimeScale': constructionTimeScale,
       'fullscreen': fullscreen,
       'windowScale': windowScale,
@@ -450,6 +464,9 @@ class GameSettings {
       npcStartingCredits: json['npcStartingCredits'] as int? ?? 10000,
       tacticalDisplaySpeed:
           (json['tacticalDisplaySpeed'] as num?)?.toDouble() ?? 0.5,
+      // Absent in every pre-toggle save. True is the historical behaviour, so
+      // old saves look exactly as they did.
+      fogOfWar: json['fogOfWar'] as bool? ?? true,
       // Absent in every save before it was persisted: a build-speed
       // preference that reset to Standard on every launch.
       constructionTimeScale:

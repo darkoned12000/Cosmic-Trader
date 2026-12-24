@@ -1,4 +1,6 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cosmic_trader/data/models/faction.dart';
+import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
@@ -9,6 +11,7 @@ Port _port({
   required Map<String, double> sellPrices,
   Map<String, int> supply = const {},
   Map<String, int> demand = const {},
+  FactionClass? ownerFaction,
   String name = 'Port',
 }) {
   return Port(
@@ -18,6 +21,7 @@ Port _port({
     sellPrices: sellPrices,
     supply: supply,
     demand: demand,
+    ownerFaction: ownerFaction,
   );
 }
 
@@ -59,8 +63,8 @@ TradeLeg _leg(
   String commodity = 'minerals',
   double cost = 10,
   double revenue = 20,
-  int stock = 0,
-  int demand = 0,
+  int? stock,
+  int? demand,
 }) =>
     TradeLeg(
       commodity: commodity,
@@ -237,6 +241,54 @@ void main() {
       expect(quotes.single.seenTick, 5);
     });
 
+    test('stored intel is repriced with the pilot\'s current standing', () {
+      final sector = _sector(
+        2,
+        [1],
+        port: _port(
+          buyPrices: const {'ore': 40},
+          sellPrices: const {'minerals': 20},
+          ownerFaction: FactionClass.duran,
+        ),
+      );
+      final knowledge = <int, SectorKnowledge>{
+        2: SectorKnowledge.unknown(2)
+          ..visit(tick: 5)
+          ..intel = const SectorIntel(
+            capturedTick: 5,
+            hasPort: true,
+            buyPrices: {'ore': 40},
+            sellPrices: {'minerals': 20},
+          ),
+      };
+      final player = Player(
+        name: 'Pilot',
+        currentSectorId: 1,
+        hull: 100,
+        maxHull: 100,
+        shields: 50,
+        maxShields: 50,
+        cargoUsed: 0,
+        maxCargo: 50,
+        cargoSize: 50,
+        credits: 1000,
+        researchPoints: 0,
+        factionStandings: const {'duran': 100},
+      );
+      final quotes = PortPairFinderService.quotesFor(
+        sectors: [sector],
+        currentSectorId: 1,
+        knowledge: knowledge,
+        knownIntelOnly: true,
+        player: player,
+      );
+      final quote = quotes.single;
+      expect(quote.source, PortQuoteSource.intel);
+      // +100 standing: +20% on what the port pays, -20% on what it charges.
+      expect(quote.bidFor('ore'), closeTo(48, 1e-9));
+      expect(quote.askFor('minerals'), closeTo(16, 1e-9));
+    });
+
     test('the current sector is always live, whatever the log says', () {
       final here = _sector(1, [2],
           port: _port(buyPrices: const {'ore': 11}, sellPrices: const {}));
@@ -268,6 +320,75 @@ void main() {
         knownIntelOnly: true,
       );
       expect(quotes.single.source, PortQuoteSource.visitedNoSnapshot);
+    });
+
+    test('visited with no snapshot quotes live stock and marks it known', () {
+      final sector = _sector(
+        2,
+        [1],
+        port: _port(
+          buyPrices: const {'ore': 60},
+          sellPrices: const {'minerals': 20},
+          supply: const {'minerals': 5},
+          demand: const {'ore': 7},
+        ),
+      );
+      final knowledge = {
+        2: SectorKnowledge.unknown(2)..visit(tick: 3),
+      };
+      final quotes = PortPairFinderService.quotesFor(
+        sectors: [sector],
+        currentSectorId: 1,
+        knowledge: knowledge,
+        knownIntelOnly: true,
+      );
+      final quote = quotes.single;
+      expect(quote.source, PortQuoteSource.visitedNoSnapshot);
+      expect(quote.stockKnown, isTrue);
+      expect(quote.stockOf('minerals'), 5);
+      expect(quote.appetiteFor('ore'), 7);
+    });
+
+    test('standing is applied per port from the pilot\'s faction standing', () {
+      final a = _sector(1, [2],
+          port: _port(
+            name: 'A',
+            buyPrices: const {},
+            sellPrices: const {'minerals': 10},
+            ownerFaction: FactionClass.duran,
+          ));
+      final b = _sector(2, [1],
+          port: _port(
+            name: 'B',
+            buyPrices: const {'minerals': 40},
+            sellPrices: const {},
+            ownerFaction: FactionClass.vinari,
+          ));
+      final player = Player(
+        name: 'Pilot',
+        currentSectorId: 1,
+        hull: 100,
+        maxHull: 100,
+        shields: 50,
+        maxShields: 50,
+        cargoUsed: 0,
+        maxCargo: 50,
+        cargoSize: 50,
+        credits: 1000,
+        researchPoints: 0,
+        factionStandings: const {'duran': 100, 'vinari': -100},
+      );
+      final quotes = PortPairFinderService.quotesFor(
+        sectors: [a, b],
+        currentSectorId: 1,
+        player: player,
+      );
+      final quoteA = quotes.firstWhere((q) => q.sectorId == 1);
+      final quoteB = quotes.firstWhere((q) => q.sectorId == 2);
+      // Duran +100: ask 10 * 0.8 = 8.
+      // Vinari -100: bid 40 * 0.8 = 32.
+      expect(quoteA.askFor('minerals'), closeTo(8, 1e-9));
+      expect(quoteB.bidFor('minerals'), closeTo(32, 1e-9));
     });
   });
 
@@ -308,16 +429,24 @@ void main() {
     List<Sector> galaxy() => [
           _sector(1, [2],
               port: _port(
-                  buyPrices: const {}, sellPrices: const {'minerals': 10})),
+                  buyPrices: const {},
+                  sellPrices: const {'minerals': 10},
+                  supply: const {'minerals': 1000})),
           _sector(2, [1, 3],
               port: _port(
-                  buyPrices: const {'minerals': 30}, sellPrices: const {})),
+                  buyPrices: const {'minerals': 30},
+                  sellPrices: const {},
+                  demand: const {'minerals': 1000})),
           _sector(3, [2, 4],
               port: _port(
-                  buyPrices: const {}, sellPrices: const {'minerals': 12})),
+                  buyPrices: const {},
+                  sellPrices: const {'minerals': 12},
+                  supply: const {'minerals': 1000})),
           _sector(4, [3],
               port: _port(
-                  buyPrices: const {'minerals': 60}, sellPrices: const {})),
+                  buyPrices: const {'minerals': 60},
+                  sellPrices: const {},
+                  demand: const {'minerals': 1000})),
         ];
 
     test('picks the trade and sizes it to the hold', () {
@@ -352,8 +481,10 @@ void main() {
                 sellPrices: const {'minerals': 10},
                 supply: const {'minerals': 3})),
         _sector(2, [1],
-            port:
-                _port(buyPrices: const {'minerals': 30}, sellPrices: const {})),
+            port: _port(
+                buyPrices: const {'minerals': 30},
+                sellPrices: const {},
+                demand: const {'minerals': 1000})),
       ];
       final best = PortPairFinderService.bestTradeFromHere(
         sectors: sectors,
@@ -371,14 +502,26 @@ void main() {
       // total. A raw-profit ranking picks the far one; this must not.
       final sectors = <Sector>[
         _sector(1, [2],
-            port: _port(buyPrices: const {}, sellPrices: const {'ore': 10})),
+            port: _port(
+                buyPrices: const {},
+                sellPrices: const {'ore': 10},
+                supply: const {'ore': 1000})),
         _sector(2, [1, 3],
-            port: _port(buyPrices: const {'ore': 25}, sellPrices: const {})),
+            port: _port(
+                buyPrices: const {'ore': 25},
+                sellPrices: const {},
+                demand: const {'ore': 1000})),
         for (var id = 3; id <= 9; id++) _sector(id, [id - 1, id + 1]),
         _sector(10, [9, 11],
-            port: _port(buyPrices: const {}, sellPrices: const {'ore': 10})),
+            port: _port(
+                buyPrices: const {},
+                sellPrices: const {'ore': 10},
+                supply: const {'ore': 1000})),
         _sector(11, [10],
-            port: _port(buyPrices: const {'ore': 110}, sellPrices: const {})),
+            port: _port(
+                buyPrices: const {'ore': 110},
+                sellPrices: const {},
+                demand: const {'ore': 1000})),
       ];
       final best = PortPairFinderService.bestTradeFromHere(
         sectors: sectors,

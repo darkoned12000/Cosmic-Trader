@@ -4,6 +4,7 @@ import 'package:cosmic_trader/data/models/commodity.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
+import 'package:cosmic_trader/data/models/port_trade_route.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
@@ -143,6 +144,7 @@ class _ComputerScreenState extends State<ComputerScreen> {
             _portReportFocus = sectorId;
             _selectedTool = 'port_report';
           }),
+          onSaveTradeRoute: _saveTradeRoute,
         );
       case 'bubble_finder':
         return BubbleFinderScreen(
@@ -477,6 +479,23 @@ class _ComputerScreenState extends State<ComputerScreen> {
         ],
       ),
     );
+  }
+
+  /// Merges a route from the finders into the player's saved routes.
+  ///
+  /// One route per port pair: saving A->B replaces an existing A<->B rather
+  /// than stacking duplicates the Port planner would then have to choose
+  /// between.
+  void _saveTradeRoute(PortTradeRoute route) {
+    final routes = widget.player.tradeRoutes.where((r) {
+      final sharesFrom = r.fromSectorId == route.fromSectorId ||
+          r.toSectorId == route.fromSectorId;
+      final sharesTo = r.fromSectorId == route.toSectorId ||
+          r.toSectorId == route.toSectorId;
+      return !(sharesFrom && sharesTo);
+    }).toList()
+      ..add(route);
+    widget.onPlayerUpdate(widget.player.copyWith(tradeRoutes: routes));
   }
 
   static List<String> get _commodities => CommodityRegistry.names;

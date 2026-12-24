@@ -10,8 +10,19 @@ import 'file_safe.dart';
 class SettingsStorage {
   SettingsStorage._();
 
+  /// Constructor for a test double. The default constructor is private, so a
+  /// fake in another library could not otherwise subclass this to avoid the
+  /// filesystem.
+  @visibleForTesting
+  SettingsStorage.forTesting();
+
   static SettingsStorage? _instance;
   static SettingsStorage get instance => _instance ??= SettingsStorage._();
+
+  /// Test-only override for the singleton. Pass `null` to restore the real one.
+  @visibleForTesting
+  static set instanceForTest(SettingsStorage? storage) =>
+      _instance = storage ?? SettingsStorage._();
 
   String? _cachedPath;
 

@@ -7,6 +7,7 @@ import 'package:cosmic_trader/data/models/avatar_selection.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/faction_standing.dart';
 import 'package:cosmic_trader/data/models/game_settings.dart';
+import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/port_trade_route.dart';
 import 'package:cosmic_trader/data/models/ship_templates.dart';
 
@@ -331,6 +332,18 @@ class Player {
     return factionStandings[target.name] ??
         FactionStanding.defaultFor(faction).standings[target] ??
         0;
+  }
+
+  /// This pilot's standing toward the faction that owns [port], or 0 for an
+  /// unowned port.
+  ///
+  /// The one place that decides which faction's standing applies to a port,
+  /// so the Port screen, the route preview and auto-trade cannot disagree
+  /// about the price.
+  int standingAt(Port port) {
+    final owner = port.ownerFaction;
+    if (owner == null) return 0;
+    return factionStandingWith(owner);
   }
 
   /// Moves reputation by [delta] and returns the new player.

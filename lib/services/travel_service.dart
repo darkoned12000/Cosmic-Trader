@@ -115,9 +115,12 @@ class TravelService {
     required int to,
     required Player player,
     TravelMode mode = TravelMode.standard,
+    Set<int> avoid = const {},
   }) {
-    final route =
-        PathfindingService.findPath(sectors, from, to) ?? const <int>[];
+    final route = (avoid.isEmpty
+            ? PathfindingService.findPath(sectors, from, to)
+            : PathfindingService.findPathAvoiding(sectors, from, to, avoid)) ??
+        const <int>[];
     if (route.isEmpty) {
       return TravelPlan(
         mode: mode,

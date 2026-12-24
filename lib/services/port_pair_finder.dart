@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:cosmic_trader/data/models/commodity.dart';
+import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
@@ -38,6 +39,7 @@ class PortQuote {
     this.sellPrices = const {},
     this.supply = const {},
     this.demand = const {},
+    this.stockKnown = false,
     this.seenTick,
   });
 
@@ -57,6 +59,12 @@ class PortQuote {
 
   final Map<String, int> supply;
   final Map<String, int> demand;
+
+  /// True when [supply]/[demand] are real figures rather than an old
+  /// snapshot that never recorded quantities. A known zero is "sold out";
+  /// an unknown zero is "no idea", and trading decisions need the difference.
+  final bool stockKnown;
+
   final PortQuoteSource source;
 
   /// Game tick the snapshot was taken on; null for live/legacy data.
@@ -73,10 +81,12 @@ class PortQuote {
   /// What the port charges for [commodity].
   double askFor(String commodity) => sellPrices[commodity] ?? 0;
 
-  /// Units on the shelf; 0 means unknown, not empty.
+  /// Units on the shelf. A 0 is "sold out" only when [stockKnown] is true;
+  /// otherwise it means unknown.
   int stockOf(String commodity) => supply[commodity] ?? 0;
 
-  /// Room left in the port's book; 0 means unknown, not full.
+  /// Room left in the port's book. A 0 is "full" only when [stockKnown] is
+  /// true; otherwise it means unknown.
   int appetiteFor(String commodity) => demand[commodity] ?? 0;
 
   String get portClassLabel => switch (portClass) {
@@ -111,12 +121,21 @@ class PortQuote {
       demand: {
         for (final c in port.buyPrices.keys) c: port.getDemand(c),
       },
+      stockKnown: true,
       source: PortQuoteSource.live,
     );
   }
 
   /// A quote from the pilot's stored intel.
-  factory PortQuote.intel(Sector sector, SectorIntel intel) {
+  ///
+  /// Stored intel prices are captured at neutral standing (0). The viewer's
+  /// current [standing] toward the port's owner faction is applied here with
+  /// the same multipliers a live quote uses, so intel does not silently quote
+  /// yesterday's standing when the pilot's reputation has changed.
+  factory PortQuote.intel(Sector sector, SectorIntel intel,
+      {int standing = 0}) {
+    final buyMultiplier = Port.standingSellMultiplier(standing);
+    final sellMultiplier = Port.standingBuyMultiplier(standing);
     return PortQuote(
       sectorId: sector.id,
       sectorName: sector.name,
@@ -126,13 +145,16 @@ class PortQuote {
       owner: intel.portOwner,
       defenseLevel: intel.portDefenseLevel,
       buyPrices: {
-        for (final e in intel.buyPrices.entries) e.key: e.value.toDouble(),
+        for (final e in intel.buyPrices.entries)
+          e.key: e.value.toDouble() * buyMultiplier,
       },
       sellPrices: {
-        for (final e in intel.sellPrices.entries) e.key: e.value.toDouble(),
+        for (final e in intel.sellPrices.entries)
+          e.key: e.value.toDouble() * sellMultiplier,
       },
       supply: intel.supply,
       demand: intel.demand,
+      stockKnown: intel.supply.isNotEmpty || intel.demand.isNotEmpty,
       seenTick: intel.capturedTick,
       source: PortQuoteSource.intel,
     );
@@ -147,8 +169,8 @@ class TradeLeg {
     required this.target,
     required this.unitCost,
     required this.unitRevenue,
-    this.sourceStock = 0,
-    this.targetDemand = 0,
+    this.sourceStock,
+    this.targetDemand,
   });
 
   final String commodity;
@@ -165,23 +187,25 @@ class TradeLeg {
   /// Credits per unit the player receives.
   final double unitRevenue;
 
-  /// Units available at the source; 0 = unknown.
-  final int sourceStock;
+  /// Units available at the source; null = unknown.
+  final int? sourceStock;
 
-  /// Units the target will absorb; 0 = unknown.
-  final int targetDemand;
+  /// Units the target will absorb; null = unknown.
+  final int? targetDemand;
 
   double get profitPerUnit => unitRevenue - unitCost;
 
   /// Units this leg can move with [holds] of cargo space.
   ///
-  /// Zero on a stock figure means *unknown* (old saves, test ports with no
+  /// Null on a stock figure means *unknown* (old saves, test ports with no
   /// quantity maps), never empty -- treating it as empty would erase every leg
-  /// on a pre-quantity save.
+  /// on a pre-quantity save. A known zero does mean empty.
   int unitsFor(int holds) {
     var units = holds;
-    if (sourceStock > 0) units = math.min(units, sourceStock);
-    if (targetDemand > 0) units = math.min(units, targetDemand);
+    final stock = sourceStock;
+    final demand = targetDemand;
+    if (stock != null) units = math.min(units, stock);
+    if (demand != null) units = math.min(units, demand);
     return math.max(0, units);
   }
 
@@ -189,7 +213,7 @@ class TradeLeg {
 
   /// True when a stock figure actually caps this leg below a full hold.
   bool stockLimitedFor(int holds) =>
-      unitsFor(holds) < holds && (sourceStock > 0 || targetDemand > 0);
+      unitsFor(holds) < holds && (sourceStock != null || targetDemand != null);
 }
 
 class PortPair {
@@ -284,16 +308,22 @@ class PortPairFinderService {
   /// standing somewhere is not a memory. A visited sector with no snapshot
   /// (pre-intel saves) is quoted live and labelled as such rather than
   /// silently dropped.
+  ///
+  /// [player] supplies each port's standing through [Player.standingAt], so
+  /// the quote for a Duran-owned port and a Vinari-owned one apply different
+  /// standing. Stored intel prices were captured at neutral standing and are
+  /// re-priced with the pilot's current standing too.
   static List<PortQuote> quotesFor({
     required List<Sector> sectors,
     required int currentSectorId,
     Map<int, SectorKnowledge> knowledge = const {},
     bool knownIntelOnly = false,
-    int standing = 0,
+    Player? player,
   }) {
     final quotes = <PortQuote>[];
     for (final sector in sectors) {
       if (!sector.hasPort || sector.port == null) continue;
+      final standing = player?.standingAt(sector.port!) ?? 0;
       if (sector.id == currentSectorId) {
         quotes.add(PortQuote.live(sector, standing: standing));
         continue;
@@ -301,7 +331,7 @@ class PortPairFinderService {
       final known = knowledge[sector.id];
       final intel = known?.intel;
       if (intel != null) {
-        quotes.add(PortQuote.intel(sector, intel));
+        quotes.add(PortQuote.intel(sector, intel, standing: standing));
         continue;
       }
       if (known?.visited == true) {
@@ -329,6 +359,7 @@ class PortPairFinderService {
             for (final c in sector.port!.buyPrices.keys)
               c: sector.port!.getDemand(c),
           },
+          stockKnown: true,
           source: PortQuoteSource.visitedNoSnapshot,
         ));
         continue;
@@ -345,14 +376,14 @@ class PortPairFinderService {
     required int currentSectorId,
     Map<int, SectorKnowledge> knowledge = const {},
     bool knownIntelOnly = false,
-    int standing = 0,
+    Player? player,
   }) {
     final quotes = quotesFor(
       sectors: sectors,
       currentSectorId: currentSectorId,
       knowledge: knowledge,
       knownIntelOnly: knownIntelOnly,
-      standing: standing,
+      player: player,
     );
     final commodities = CommodityRegistry.names;
     final results = <PortPair>[];
@@ -375,8 +406,8 @@ class PortPairFinderService {
                 target: b,
                 unitCost: cost,
                 unitRevenue: revenue,
-                sourceStock: a.stockOf(commodity),
-                targetDemand: b.appetiteFor(commodity),
+                sourceStock: a.stockKnown ? a.stockOf(commodity) : null,
+                targetDemand: b.stockKnown ? b.appetiteFor(commodity) : null,
               ));
             }
           }
@@ -391,8 +422,8 @@ class PortPairFinderService {
                 target: a,
                 unitCost: cost,
                 unitRevenue: revenue,
-                sourceStock: b.stockOf(commodity),
-                targetDemand: a.appetiteFor(commodity),
+                sourceStock: b.stockKnown ? b.stockOf(commodity) : null,
+                targetDemand: a.stockKnown ? a.appetiteFor(commodity) : null,
               ));
             }
           }
@@ -437,14 +468,14 @@ class PortPairFinderService {
     required int credits,
     Map<int, SectorKnowledge> knowledge = const {},
     bool knownIntelOnly = false,
-    int standing = 0,
+    Player? player,
   }) {
     final pairs = findPairs(
       sectors: sectors,
       currentSectorId: currentSectorId,
       knowledge: knowledge,
       knownIntelOnly: knownIntelOnly,
-      standing: standing,
+      player: player,
     );
     return bestTradeFromPairs(
       pairs: pairs,

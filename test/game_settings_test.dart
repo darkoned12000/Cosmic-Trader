@@ -71,4 +71,12 @@ void main() {
     );
     expect(modern.initEnergy, 777);
   });
+
+  test('fogOfWar defaults on for old saves and round-trips when turned off',
+      () {
+    expect(GameSettings.fromJson(const {}).fogOfWar, isTrue);
+
+    final off = GameSettings.defaults().copyWith(fogOfWar: false);
+    expect(GameSettings.fromJson(off.toJson()).fogOfWar, isFalse);
+  });
 }

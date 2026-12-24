@@ -1,5 +1,6 @@
 import 'dart:math' as math;
 
+import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/services/npc_ai/pathfinding_service.dart';
@@ -98,6 +99,7 @@ class BubbleFinderService {
     required int currentSectorId,
     Map<int, SectorKnowledge> knowledge = const {},
     bool knownIntelOnly = false,
+    Player? player,
     List<PortPair>? pairs,
     int maxBubbles = 200,
   }) {
@@ -166,6 +168,7 @@ class BubbleFinderService {
       currentSectorId: currentSectorId,
       knowledge: knowledge,
       knownIntelOnly: knownIntelOnly,
+      player: player,
     );
     final visiblePorts = quotes.map((q) => q.sectorId).toSet();
 
@@ -175,6 +178,7 @@ class BubbleFinderService {
           currentSectorId: currentSectorId,
           knowledge: knowledge,
           knownIntelOnly: knownIntelOnly,
+          player: player,
         );
     final bestPairByComponent = <int, PortPair>{};
     for (final pair in allPairs) {

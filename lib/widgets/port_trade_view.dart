@@ -10,6 +10,7 @@ import 'package:cosmic_trader/data/models/commodity.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
+import 'package:cosmic_trader/services/auto_trade_service.dart';
 import 'package:cosmic_trader/services/economy_metrics.dart';
 import 'package:cosmic_trader/screens/port_management_screen.dart';
 import 'package:cosmic_trader/services/audio_service.dart';
@@ -98,11 +99,7 @@ class PortTradeView extends StatelessWidget {
 
   /// Player standing toward the port's owner faction (0 when unowned).
   /// Drives B3 standing-discounted prices in _canBuy/_canSell/_buy/_sell.
-  int get _portStanding {
-    final ownerFaction = port.ownerFaction;
-    if (ownerFaction == null) return 0;
-    return player.factionStandingWith(ownerFaction);
-  }
+  int get _portStanding => player.standingAt(port);
 
   int _playerAmount(String commodity) => player.cargo[commodity] ?? 0;
 
@@ -115,9 +112,7 @@ class PortTradeView extends StatelessWidget {
     return value.toStringAsFixed(0);
   }
 
-  bool get _isOwner => player.ownsPort(port.name);
-
-  double get _ownerFeeRate => port.isOwned && !_isOwner ? port.ownerTaxRate : 0;
+  double get _ownerFeeRate => AutoTradeService.ownerFeeRate(port, player);
 
   /// This used to be hard-coded to 1 unit per tap, which quietly disabled the
   /// entire economy's sink. A port's buying capacity is finite and refills over
@@ -217,9 +212,8 @@ class PortTradeView extends StatelessWidget {
     newCargo[commodity] = (newCargo[commodity] ?? 0) + amount;
 
     final transactionValue = price * amount;
-    final ownerFee = port.isOwned && !_isOwner
-        ? (transactionValue * port.ownerTaxRate).round()
-        : 0;
+    final ownerFee =
+        AutoTradeService.ownerFee(port, player, transactionValue.toDouble());
 
     onPortUpdated(port.copyWith(
       supply: <String, int>{
@@ -262,9 +256,8 @@ class PortTradeView extends StatelessWidget {
     if (newCargo[commodity] == 0) newCargo.remove(commodity);
 
     final transactionValue = price * amount;
-    final ownerFee = port.isOwned && !_isOwner
-        ? (transactionValue * port.ownerTaxRate).round()
-        : 0;
+    final ownerFee =
+        AutoTradeService.ownerFee(port, player, transactionValue.toDouble());
 
     onPortUpdated(port.copyWith(
       demand: <String, int>{

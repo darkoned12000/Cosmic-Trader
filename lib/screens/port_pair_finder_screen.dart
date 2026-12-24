@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:cosmic_trader/data/models/commodity.dart';
 import 'package:cosmic_trader/data/models/player.dart';
+import 'package:cosmic_trader/data/models/port_trade_route.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/services/game_clock.dart';
@@ -24,6 +25,9 @@ class PortPairFinderScreen extends StatefulWidget {
   /// Starts travel to a sector (the shell decides how).
   final void Function(int sectorId)? onTravelTo;
 
+  /// Stores a route on the player so the Port screen's route planner sees it.
+  final void Function(PortTradeRoute route)? onSaveTradeRoute;
+
   const PortPairFinderScreen({
     super.key,
     required this.player,
@@ -31,6 +35,7 @@ class PortPairFinderScreen extends StatefulWidget {
     this.onBack,
     this.onOpenPortReport,
     this.onTravelTo,
+    this.onSaveTradeRoute,
   });
 
   @override
@@ -69,7 +74,9 @@ class PortPairFinderScreenState extends State<PortPairFinderScreen> {
         oldWidget.player.currentSectorId != widget.player.currentSectorId ||
         oldWidget.player.maxCargo != widget.player.maxCargo ||
         oldWidget.player.cargoUsed != widget.player.cargoUsed ||
-        oldWidget.player.credits != widget.player.credits) {
+        oldWidget.player.credits != widget.player.credits ||
+        oldWidget.player.faction != widget.player.faction ||
+        oldWidget.player.factionStandings != widget.player.factionStandings) {
       _compute();
     }
   }
@@ -83,6 +90,7 @@ class PortPairFinderScreenState extends State<PortPairFinderScreen> {
       currentSectorId: widget.player.currentSectorId,
       knowledge: knowledge,
       knownIntelOnly: _knownIntelOnly,
+      player: widget.player,
     );
     final best = PortPairFinderService.bestTradeFromPairs(
       pairs: pairs,
@@ -412,6 +420,16 @@ class PortPairFinderScreenState extends State<PortPairFinderScreen> {
                   'Show path',
                   () => _showPath(leg.source.sectorId),
                 ),
+                _smallAction(
+                  Icons.alt_route_rounded,
+                  'Save route',
+                  () => _saveRoute(PortTradeRoute(
+                    fromSectorId: leg.source.sectorId,
+                    toSectorId: leg.target.sectorId,
+                    commodities: [leg.commodity],
+                  )),
+                  enabled: widget.onSaveTradeRoute != null,
+                ),
               ],
             ),
           ],
@@ -506,10 +524,37 @@ class PortPairFinderScreenState extends State<PortPairFinderScreen> {
                       valueColor: Colors.orange.shade300),
               ],
             ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 4,
+              children: [
+                _smallAction(
+                  Icons.alt_route_rounded,
+                  'Save as trade route',
+                  () => _saveRoute(PortTradeRoute(
+                    fromSectorId: pair.portA.sectorId,
+                    toSectorId: pair.portB.sectorId,
+                    commodities:
+                        (pair.legs.map((l) => l.commodity).toSet().toList()
+                          ..sort()),
+                  )),
+                  enabled: widget.onSaveTradeRoute != null,
+                ),
+              ],
+            ),
           ],
         ),
       ),
     );
+  }
+
+  void _saveRoute(PortTradeRoute route) {
+    widget.onSaveTradeRoute?.call(route);
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('Trade route saved: #${route.fromSectorId} ↔ '
+          '#${route.toSectorId}'),
+      duration: const Duration(seconds: 2),
+    ));
   }
 
   Widget _portHeader(

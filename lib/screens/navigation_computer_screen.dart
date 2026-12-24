@@ -577,7 +577,7 @@ class _NavigationComputerScreenState extends State<NavigationComputerScreen> {
 
   static String _date(DateTime t) {
     final local = t.toLocal();
-    final two = (int n) => n.toString().padLeft(2, '0');
+    String two(int n) => n.toString().padLeft(2, '0');
     return '${local.year}-${two(local.month)}-${two(local.day)} '
         '${two(local.hour)}:${two(local.minute)}';
   }

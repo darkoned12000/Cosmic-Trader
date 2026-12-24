@@ -5,7 +5,22 @@ import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/port_trade_route.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
+import 'package:cosmic_trader/services/game_clock.dart';
 import 'package:cosmic_trader/services/npc_ai/pathfinding_service.dart';
+import 'package:cosmic_trader/services/sector_knowledge_service.dart';
+import 'package:cosmic_trader/services/trade_route_service.dart';
+
+/// How fast the executor paces itself. The rules are identical; this only
+/// changes the visible delays between steps.
+enum TradeSpeed {
+  fast('Fast', 0.2),
+  normal('Normal', 1.0),
+  visible('Visible', 2.5);
+
+  const TradeSpeed(this.label, this.pauseScale);
+  final String label;
+  final double pauseScale;
+}
 
 class TradeRouteConfig {
   final int toSectorId;
@@ -14,12 +29,27 @@ class TradeRouteConfig {
   final int holdsToUse;
   final bool untilCantTrade;
 
+  // Guardrails. Defaults are the safe end so a caller that forgets one still
+  // gets a bounded run.
+  final int minProfitPerUnit;
+  final int maxRuntimeMinutes; // 0 = no limit
+  final int hullFloorPercent;
+  final int shieldFloorPercent;
+  final bool stopOnHostile;
+  final TradeSpeed speed;
+
   const TradeRouteConfig({
     required this.toSectorId,
     required this.commodities,
     required this.iterations,
     required this.holdsToUse,
     required this.untilCantTrade,
+    this.minProfitPerUnit = 0,
+    this.maxRuntimeMinutes = 0,
+    this.hullFloorPercent = 0,
+    this.shieldFloorPercent = 0,
+    this.stopOnHostile = false,
+    this.speed = TradeSpeed.normal,
   });
 }
 
@@ -54,6 +84,12 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
   String? _error;
   Sector? _targetSector;
   bool _untilCantTrade = false;
+  int _minProfit = 0;
+  int _maxRuntimeMinutes = 0;
+  int _hullFloor = 30;
+  int _shieldFloor = 10;
+  bool _stopOnHostile = true;
+  TradeSpeed _speed = TradeSpeed.normal;
 
   static const _commodityLabels = {
     'minerals': 'Minerals',
@@ -146,47 +182,20 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
     });
   }
 
-  List<_LegPreview> _previewLegs() {
+  TradeRoutePreview? _preview() {
     final target = _targetSector;
-    if (target?.port == null) return const [];
-    final a = widget.currentPort;
-    final b = target!.port!;
-    final legs = <_LegPreview>[];
-    for (final commodity in _selectedCommodities) {
-      if (a.sells(commodity) && b.buys(commodity)) {
-        final buy = a.getSellPrice(commodity);
-        final sell = b.getBuyPrice(commodity);
-        if (sell - buy > 0) {
-          legs.add(_LegPreview(
-            commodity: commodity,
-            fromHere: true,
-            buyPrice: buy,
-            sellPrice: sell,
-            buySectorId: widget.currentSectorId,
-            sellSectorId: target.id,
-            buyAmount: a.getSupply(commodity),
-            sellAmount: b.getDemand(commodity),
-          ));
-        }
-      }
-      if (b.sells(commodity) && a.buys(commodity)) {
-        final buy = b.getSellPrice(commodity);
-        final sell = a.getBuyPrice(commodity);
-        if (sell - buy > 0) {
-          legs.add(_LegPreview(
-            commodity: commodity,
-            fromHere: false,
-            buyPrice: buy,
-            sellPrice: sell,
-            buySectorId: target.id,
-            sellSectorId: widget.currentSectorId,
-            buyAmount: b.getSupply(commodity),
-            sellAmount: a.getDemand(commodity),
-          ));
-        }
-      }
-    }
-    return legs;
+    if (target?.port == null) return null;
+    return TradeRouteService.preview(
+      sectors: widget.allSectors,
+      fromSectorId: widget.currentSectorId,
+      toSectorId: target!.id,
+      commodities: _selectedCommodities,
+      holds:
+          int.tryParse(_holdsController.text.trim()) ?? widget.player.maxCargo,
+      player: widget.player,
+      knowledge: SectorKnowledgeService.instance.all,
+      nowTick: GameClock.tick,
+    );
   }
 
   void _saveRoute() {
@@ -293,6 +302,12 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
       iterations: iterations,
       holdsToUse: holds,
       untilCantTrade: _untilCantTrade,
+      minProfitPerUnit: _minProfit,
+      maxRuntimeMinutes: _maxRuntimeMinutes,
+      hullFloorPercent: _hullFloor,
+      shieldFloorPercent: _shieldFloor,
+      stopOnHostile: _stopOnHostile,
+      speed: _speed,
     ));
   }
 
@@ -310,9 +325,7 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
     final theme = Theme.of(context);
     final cs = theme.colorScheme;
     final existing = _existingRoute();
-    final legs = _previewLegs();
-    final isTwoWay =
-        legs.any((l) => l.fromHere) && legs.any((l) => !l.fromHere);
+    final preview = _preview();
 
     return Container(
       decoration: BoxDecoration(
@@ -400,9 +413,9 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
             const SizedBox(height: 8),
             Text(_error!, style: TextStyle(fontSize: 12, color: cs.error)),
           ],
-          if (_targetSector?.port != null) ...[
+          if (_targetSector?.port != null && preview != null) ...[
             const SizedBox(height: 10),
-            _previewCard(cs, _targetSector!, legs, isTwoWay),
+            _previewCard(cs, _targetSector!, preview),
           ],
           const SizedBox(height: 10),
           Row(
@@ -494,6 +507,58 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
               value: _untilCantTrade,
               onChanged: (v) => setState(() => _untilCantTrade = v ?? false),
             ),
+            const SizedBox(height: 8),
+            Text('GUARDRAILS',
+                style: TextStyle(
+                    fontSize: 11,
+                    fontWeight: FontWeight.w600,
+                    letterSpacing: 1,
+                    color: cs.onSurface.withValues(alpha: 0.6))),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                _stepper('Min profit/unit', _minProfit, 5, 0, 500,
+                    (v) => setState(() => _minProfit = v)),
+                _stepper('Max minutes', _maxRuntimeMinutes, 5, 0, 240,
+                    (v) => setState(() => _maxRuntimeMinutes = v)),
+                _stepper('Hull floor', _hullFloor, 10, 0, 90,
+                    (v) => setState(() => _hullFloor = v),
+                    suffix: '%'),
+                _stepper('Shield floor', _shieldFloor, 10, 0, 90,
+                    (v) => setState(() => _shieldFloor = v),
+                    suffix: '%'),
+              ],
+            ),
+            const SizedBox(height: 4),
+            Wrap(
+              spacing: 8,
+              runSpacing: 4,
+              crossAxisAlignment: WrapCrossAlignment.center,
+              children: [
+                FilterChip(
+                  selected: _stopOnHostile,
+                  label: const Text('Stop on hostile',
+                      style: TextStyle(fontSize: 12)),
+                  onSelected: (v) => setState(() => _stopOnHostile = v),
+                  visualDensity: VisualDensity.compact,
+                ),
+                Text('Speed:',
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: cs.onSurface.withValues(alpha: 0.6))),
+                for (final speed in TradeSpeed.values)
+                  ChoiceChip(
+                    selected: _speed == speed,
+                    label:
+                        Text(speed.label, style: const TextStyle(fontSize: 12)),
+                    onSelected: (_) => setState(() => _speed = speed),
+                    visualDensity: VisualDensity.compact,
+                  ),
+              ],
+            ),
             const SizedBox(height: 4),
             Wrap(
               crossAxisAlignment: WrapCrossAlignment.center,
@@ -523,7 +588,7 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
   }
 
   Widget _previewCard(
-      ColorScheme cs, Sector target, List<_LegPreview> legs, bool isTwoWay) {
+      ColorScheme cs, Sector target, TradeRoutePreview preview) {
     final port = target.port!;
     return Container(
       width: double.infinity,
@@ -550,19 +615,47 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
                       letterSpacing: 1)),
               const SizedBox(width: 8),
               _badge(
-                  isTwoWay ? '2-WAY' : (legs.isEmpty ? 'NO PAIR' : '1-WAY'),
-                  isTwoWay
-                      ? Colors.green
-                      : (legs.isEmpty ? Colors.grey : Colors.orange)),
+                preview.isTwoWay
+                    ? '2-WAY'
+                    : (preview.legs.isEmpty ? 'NO PAIR' : '1-WAY'),
+                preview.isTwoWay
+                    ? Colors.green
+                    : (preview.legs.isEmpty ? Colors.grey : Colors.orange),
+              ),
             ],
           ),
           const SizedBox(height: 8),
-          if (legs.isEmpty)
+          Wrap(
+            spacing: 14,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _metric(cs, 'Hops/cycle', '${preview.hopsPerCycle}'),
+              _metric(cs, 'Energy/cycle', '${preview.energyPerCycle}'),
+              _metric(cs, 'Profit/cycle',
+                  '${preview.profitPerCycle.toStringAsFixed(0)} cr',
+                  valueColor: Colors.green.shade400),
+              _metric(
+                  cs, 'Profit/hop', preview.profitPerHop.toStringAsFixed(1)),
+              _metric(cs, 'Profit/energy',
+                  preview.profitPerEnergy.toStringAsFixed(2)),
+              _badge(
+                preview.riskLabel,
+                switch (preview.risk) {
+                  TradeRisk.low => Colors.green,
+                  TradeRisk.medium => Colors.amber,
+                  TradeRisk.high => Colors.redAccent,
+                },
+              ),
+            ],
+          ),
+          const SizedBox(height: 6),
+          if (preview.legs.isEmpty)
             Text('No profitable trade for selected commodities.',
                 style: TextStyle(
                     fontSize: 12, color: cs.onSurface.withValues(alpha: 0.6)))
           else
-            ...legs.map((l) => Padding(
+            ...preview.legs.map((l) => Padding(
                   padding: const EdgeInsets.symmetric(vertical: 2),
                   child: Row(
                     crossAxisAlignment: CrossAxisAlignment.start,
@@ -572,7 +665,7 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
                       const SizedBox(width: 4),
                       Expanded(
                         child: Text(
-                          '-> (${l.buySectorId}) Buying (${l.buyAmount}) -> (${l.sellSectorId}) Selling (${l.sellAmount}) - ${_commodityLabels[l.commodity] ?? l.commodity}',
+                          '-> (${l.buySectorId}) Buying (${l.buyAmount ?? '?'}) -> (${l.sellSectorId}) Selling (${l.sellAmount ?? '?'}) - ${TradeRouteService.commodityLabel(l.commodity)}',
                           style: const TextStyle(fontSize: 12),
                         ),
                       ),
@@ -585,6 +678,88 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
                     ],
                   ),
                 )),
+          if (preview.warnings.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            for (final warning in preview.warnings)
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 1),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Icon(
+                      warning.severe
+                          ? Icons.error_outline_rounded
+                          : Icons.warning_amber_rounded,
+                      size: 13,
+                      color: warning.severe ? Colors.redAccent : Colors.amber,
+                    ),
+                    const SizedBox(width: 4),
+                    if (warning.sectorId != null)
+                      Text('#${warning.sectorId} ',
+                          style: const TextStyle(
+                              fontSize: 11, fontWeight: FontWeight.bold)),
+                    Expanded(
+                      child: Text(warning.message,
+                          style: const TextStyle(fontSize: 11)),
+                    ),
+                  ],
+                ),
+              ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget _metric(ColorScheme cs, String label, String value,
+      {Color? valueColor}) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(label,
+            style: TextStyle(
+                fontSize: 9, color: cs.onSurface.withValues(alpha: 0.5))),
+        Text(value,
+            style: TextStyle(
+                fontSize: 12, fontWeight: FontWeight.w600, color: valueColor)),
+      ],
+    );
+  }
+
+  Widget _stepper(String label, int value, int step, int min, int max,
+      ValueChanged<int> onChanged,
+      {String suffix = ''}) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      decoration: BoxDecoration(
+        border: Border.all(color: Colors.grey.withValues(alpha: 0.3)),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(label, style: const TextStyle(fontSize: 11)),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.remove_rounded, size: 14),
+            onPressed: value <= min
+                ? null
+                : () => onChanged((value - step).clamp(min, max)),
+          ),
+          Text('$value$suffix',
+              style:
+                  const TextStyle(fontSize: 11, fontWeight: FontWeight.w600)),
+          IconButton(
+            visualDensity: VisualDensity.compact,
+            constraints: const BoxConstraints(minWidth: 24, minHeight: 24),
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.add_rounded, size: 14),
+            onPressed: value >= max
+                ? null
+                : () => onChanged((value + step).clamp(min, max)),
+          ),
         ],
       ),
     );
@@ -602,28 +777,4 @@ class _TradeRouteWidgetState extends State<TradeRouteWidget> {
               fontSize: 10, fontWeight: FontWeight.bold, color: color)),
     );
   }
-}
-
-class _LegPreview {
-  final String commodity;
-  final bool fromHere;
-  final double buyPrice;
-  final double sellPrice;
-  final int buySectorId;
-  final int sellSectorId;
-  final int buyAmount;
-  final int sellAmount;
-
-  const _LegPreview({
-    required this.commodity,
-    required this.fromHere,
-    required this.buyPrice,
-    required this.sellPrice,
-    required this.buySectorId,
-    required this.sellSectorId,
-    required this.buyAmount,
-    required this.sellAmount,
-  });
-
-  double get profitPerUnit => sellPrice - buyPrice;
 }

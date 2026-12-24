@@ -50,7 +50,9 @@ class _BubbleFinderScreenState extends State<BubbleFinderScreen> {
   void didUpdateWidget(covariant BubbleFinderScreen oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.sectors != widget.sectors ||
-        oldWidget.player.currentSectorId != widget.player.currentSectorId) {
+        oldWidget.player.currentSectorId != widget.player.currentSectorId ||
+        oldWidget.player.faction != widget.player.faction ||
+        oldWidget.player.factionStandings != widget.player.factionStandings) {
       _compute();
     }
   }
@@ -63,6 +65,7 @@ class _BubbleFinderScreenState extends State<BubbleFinderScreen> {
       currentSectorId: widget.player.currentSectorId,
       knowledge: SectorKnowledgeService.instance.all,
       knownIntelOnly: true,
+      player: widget.player,
     );
     if (!mounted) return;
     setState(() {

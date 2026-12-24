@@ -32,12 +32,18 @@ class GalaxyMap extends StatefulWidget {
   /// review H2). Empty scopes to the shared bucket (tests, early UI).
   final String playerId;
 
+  /// When false, every sector is drawn and detailed as visited. Defaults to
+  /// true so a caller that forgets the setting keeps the historical view
+  /// rather than accidentally revealing the galaxy.
+  final bool fogOfWar;
+
   const GalaxyMap({
     super.key,
     required this.currentSectorId,
     this.onSectorSelected,
     this.npcs = const [],
     this.playerId = '',
+    this.fogOfWar = true,
   });
 
   @override
@@ -150,6 +156,14 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
   /// double-counted visits in the first place, so the map reads and never
   /// marks.
   void _refreshCurrentSectorKnowledge() {
+    if (!widget.fogOfWar) {
+      // Fog off is a display choice, not a rewrite of the pilot's log: the
+      // stored knowledge is untouched and comes back when the toggle does.
+      final all = {for (final s in _sectors) s.id, widget.currentSectorId};
+      _visitedSectors = all;
+      _discoveredSectors = all;
+      return;
+    }
     _visitedSectors = {..._knowledge.visitedSectors, widget.currentSectorId};
     _discoveredSectors = {
       for (final k in _knowledge.entries)
@@ -171,6 +185,9 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
   @override
   void didUpdateWidget(GalaxyMap oldWidget) {
     super.didUpdateWidget(oldWidget);
+    if (widget.fogOfWar != oldWidget.fogOfWar) {
+      setState(_refreshCurrentSectorKnowledge);
+    }
     if (widget.currentSectorId != oldWidget.currentSectorId) {
       _lastCenteredSectorId = null; // force re-center
       _refreshCurrentSectorKnowledge();
@@ -202,6 +219,9 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
         _loading = false;
         _nodePositions = {};
         _lastCanvasSize = null;
+        // After the sector list: with fog off, "everything is visited" can
+        // only be answered once there is an everything.
+        _refreshCurrentSectorKnowledge();
         _recomputeVisibleSectors();
       });
     } catch (e) {

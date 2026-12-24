@@ -10,6 +10,8 @@ import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 Port _port({
   required Map<String, double> buyPrices,
   required Map<String, double> sellPrices,
+  Map<String, int> supply = const {},
+  Map<String, int> demand = const {},
   String name = 'Port',
 }) {
   return Port(
@@ -17,6 +19,8 @@ Port _port({
     portClass: PortClass.free,
     buyPrices: buyPrices,
     sellPrices: sellPrices,
+    supply: supply,
+    demand: demand,
   );
 }
 
@@ -56,6 +60,8 @@ List<Sector> _twoPorts() => [
           name: 'Alpha Port',
           sellPrices: const {'minerals': 10},
           buyPrices: const {'organics': 30},
+          supply: const {'minerals': 100},
+          demand: const {'organics': 100},
         ),
       ),
       _sector(
@@ -66,6 +72,8 @@ List<Sector> _twoPorts() => [
           name: 'Beta Port',
           sellPrices: const {'organics': 10},
           buyPrices: const {'minerals': 30},
+          supply: const {'organics': 100},
+          demand: const {'minerals': 100},
         ),
       ),
     ];
