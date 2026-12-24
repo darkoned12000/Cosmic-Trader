@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 
 import 'package:cosmic_trader/core/number_format.dart';
+import 'package:cosmic_trader/data/models/faction.dart';
+import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/services/game_clock.dart';
@@ -11,17 +13,34 @@ import 'package:cosmic_trader/widgets/sector_knowledge/sector_knowledge_style.da
 /// One widget rather than a copy per screen: the Galaxy Map, the Navigation
 /// Computer and the Sector View all answer "what did I know about this place,
 /// and when", and three renderings would drift the moment a field is added.
+///
+/// Stored intel prices are captured at neutral standing. When [player] is
+/// supplied the quoted prices are re-priced with the pilot's current standing
+/// toward the port's owner faction — the same adjustment `PortQuote.intel`
+/// applies for the Trade Finder — so the Port Report and the finder agree.
 class SectorIntelSummary extends StatelessWidget {
   const SectorIntelSummary({
     super.key,
     required this.knowledge,
+    this.player,
     this.showPrices = true,
     this.showFreshness = true,
   });
 
   final SectorKnowledge knowledge;
+  final Player? player;
   final bool showPrices;
   final bool showFreshness;
+
+  static int _standingFor(SectorIntel intel, Player? player) {
+    if (player == null) return 0;
+    final ownerName = intel.portOwnerFaction;
+    if (ownerName == null) return 0;
+    for (final faction in FactionClass.values) {
+      if (faction.name == ownerName) return player.factionStandingWith(faction);
+    }
+    return 0;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -54,6 +73,9 @@ class SectorIntelSummary extends StatelessWidget {
     final portClass = intel.portClassValue;
     final commodities =
         {...intel.buyPrices.keys, ...intel.sellPrices.keys}.toList()..sort();
+    final standing = _standingFor(intel, player);
+    final sellMultiplier = Port.standingBuyMultiplier(standing);
+    final buyMultiplier = Port.standingSellMultiplier(standing);
 
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -127,7 +149,7 @@ class SectorIntelSummary extends StatelessWidget {
                     SizedBox(
                       width: 78,
                       child: Text(
-                        '${compact(p)} cr',
+                        '${compact((p * sellMultiplier).round())} cr',
                         textAlign: TextAlign.right,
                         style: TextStyle(
                           fontSize: 12,
@@ -139,7 +161,7 @@ class SectorIntelSummary extends StatelessWidget {
                     SizedBox(
                       width: 78,
                       child: Text(
-                        '${compact(p)} cr',
+                        '${compact((p * buyMultiplier).round())} cr',
                         textAlign: TextAlign.right,
                         style: TextStyle(
                           fontSize: 12,

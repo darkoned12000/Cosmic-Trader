@@ -52,10 +52,10 @@ void main() {
     PlayerExplorationStorage.skipDiskIOForTest = false;
   });
 
-  Future<void> pumpComputer(WidgetTester tester) async {
+  Future<void> pumpComputer(WidgetTester tester, {Player? player}) async {
     await tester.pumpWidget(MaterialApp(
       home: ComputerScreen(
-        player: _makePlayer(),
+        player: player ?? _makePlayer(),
         onPlayerUpdate: (_) {},
       ),
     ));
@@ -92,6 +92,38 @@ void main() {
     expect(find.text('Banking'), findsOneWidget,
         reason: 'back should return to the Computer menu, not pop the app');
     expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('Port Report prices use the pilot\'s standing', (tester) async {
+    UniverseStorage.instanceForTest = ReadOnlyUniverse([
+      Sector(
+        id: 9,
+        name: 'Duran Port',
+        x: 0,
+        y: 0,
+        warpRoutes: const [],
+        hasPort: true,
+        port: const Port(
+          name: 'Exchange',
+          portClass: PortClass.free,
+          owner: 'Duran Hegemony',
+          ownerFaction: FactionClass.duran,
+          buyPrices: {'ore': 40.0},
+          sellPrices: {'minerals': 20.0},
+          supply: {'minerals': 50},
+          demand: {'ore': 50},
+        ),
+      ),
+    ]);
+    final player = _makePlayer().copyWith(factionStandings: {'duran': 100});
+    await pumpComputer(tester, player: player);
+    await tester.tap(find.text('Port Report'));
+    await tester.pumpAndSettle();
+
+    // Port Report shows the same standing-adjusted bid/ask as the Trade Finder:
+    // port buys ore at 40 * 1.2 = 48, port sells minerals at 20 * 0.8 = 16.
+    expect(find.text('48 cr'), findsOneWidget);
+    expect(find.text('16 cr'), findsOneWidget);
   });
 
   testWidgets('Port Report can bookmark a sector into the pilot log',

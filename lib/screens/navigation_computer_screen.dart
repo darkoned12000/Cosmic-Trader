@@ -406,7 +406,7 @@ class _NavigationComputerScreenState extends State<NavigationComputerScreen> {
         ),
         const SizedBox(height: 8),
         if (k != null)
-          SectorIntelSummary(knowledge: k)
+          SectorIntelSummary(knowledge: k, player: widget.player)
         else
           Text(
             'No log for this sector yet.',

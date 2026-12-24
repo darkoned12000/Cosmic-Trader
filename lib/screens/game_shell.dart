@@ -1853,6 +1853,7 @@ class _GameShellState extends State<GameShell> {
                       currentSectorId: _player.currentSectorId,
                       onSectorSelected: _onSectorSelected,
                       playerId: _player.id,
+                      player: _player,
                       fogOfWar: _settings.fogOfWar,
                     ),
                     ShipStatusView(
@@ -2163,6 +2164,7 @@ class _GameShellState extends State<GameShell> {
                             currentSectorId: _player.currentSectorId,
                             onSectorSelected: _onSectorSelected,
                             playerId: _player.id,
+                            player: _player,
                             fogOfWar: _settings.fogOfWar,
                           ),
                           ShipStatusView(

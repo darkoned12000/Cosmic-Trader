@@ -1,11 +1,15 @@
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/player.dart';
+import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
+import 'package:cosmic_trader/data/models/sector_knowledge.dart';
+import 'package:cosmic_trader/data/storage/player_exploration_storage.dart';
 import 'package:cosmic_trader/screens/navigation_computer_screen.dart';
 import 'package:cosmic_trader/services/sector_knowledge_service.dart';
 
-Player _player() => Player(
+Player _player({Map<String, int> factionStandings = const {}}) => Player(
       name: 'Tester',
       currentSectorId: 2,
       hull: 100,
@@ -17,6 +21,7 @@ Player _player() => Player(
       cargoSize: 5,
       credits: 1000,
       researchPoints: 0,
+      factionStandings: factionStandings,
     );
 
 List<Sector> _sectors() => [
@@ -90,5 +95,67 @@ void main() {
     await pump(tester, onBack: () => back++);
     await tester.tap(find.byIcon(Icons.arrow_back_rounded));
     expect(back, 1);
+  });
+
+  testWidgets('selected sector intel is priced with the pilot\'s standing',
+      (tester) async {
+    PlayerExplorationStorage.skipDiskIOForTest = true;
+    PlayerExplorationStorage.resetForTest();
+    addTearDown(() {
+      PlayerExplorationStorage.skipDiskIOForTest = false;
+      PlayerExplorationStorage.resetForTest();
+    });
+
+    final sectors = [
+      Sector(id: 1, name: 'Alpha', x: 0, y: 0, warpRoutes: const [2]),
+      Sector(id: 2, name: 'Beta', x: 10, y: 0, warpRoutes: const [1, 3]),
+      Sector(
+        id: 3,
+        name: 'Gamma',
+        x: 20,
+        y: 0,
+        warpRoutes: const [2],
+        hasPort: true,
+        port: const Port(
+          name: 'Exchange',
+          portClass: PortClass.free,
+          ownerFaction: FactionClass.duran,
+          buyPrices: {'ore': 40.0},
+          sellPrices: {'minerals': 20.0},
+          supply: {'minerals': 50},
+          demand: {'ore': 50},
+        ),
+      ),
+    ];
+    final snapshot =
+        SectorIntel.fromSector(sectors[2], tick: 1, fedSpaceEnd: 9);
+    PlayerExplorationStorage.instance.ensureKnowledge(2).visit(tick: 1);
+    PlayerExplorationStorage.instance.ensureKnowledge(3)
+      ..visit(tick: 1)
+      ..intel = snapshot
+      ..lastSeenTick = 1;
+
+    tester.view.physicalSize = const Size(1000, 3000);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(MaterialApp(
+      home: NavigationComputerScreen(
+        player: _player(factionStandings: const {'duran': 100}),
+        sectors: sectors,
+        onBack: () {},
+      ),
+    ));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    await tester.enterText(find.byType(TextField), '3');
+    await tester.pump();
+    await tester.tap(find.text('Gamma'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 100));
+
+    expect(find.text('48 cr'), findsOneWidget);
+    expect(find.text('16 cr'), findsOneWidget);
   });
 }

@@ -101,6 +101,11 @@ class PortTradeView extends StatelessWidget {
   /// Drives B3 standing-discounted prices in _canBuy/_canSell/_buy/_sell.
   int get _portStanding => player.standingAt(port);
 
+  /// True when the port refuses this pilot service (standing at or below
+  /// [Port.hostileServiceThreshold]). The same rule the Hardware Emporium,
+  /// `AutoTradeService` and `_autoRefuel` enforce.
+  bool get _serviceRefused => port.deniesServiceTo(_portStanding);
+
   int _playerAmount(String commodity) => player.cargo[commodity] ?? 0;
 
   String _formatCredits(double value) {
@@ -124,7 +129,7 @@ class PortTradeView extends StatelessWidget {
   /// How many units a buy of [commodity] could actually move right now,
   /// after clamping to port stock, cargo space, and the player's credits.
   int _maxBuyable(String commodity) {
-    if (!port.sells(commodity)) return 0;
+    if (_serviceRefused || !port.sells(commodity)) return 0;
     final price = port
         .getEffectiveSellPriceFor(commodity, standing: _portStanding)
         .toInt();
@@ -142,7 +147,7 @@ class PortTradeView extends StatelessWidget {
 
   /// How many units a sell of [commodity] could actually move right now.
   int _maxSellable(String commodity) {
-    if (!port.buys(commodity)) return 0;
+    if (_serviceRefused || !port.buys(commodity)) return 0;
     if (port
             .getEffectiveBuyPriceFor(commodity, standing: _portStanding)
             .toInt() <=
@@ -175,6 +180,7 @@ class PortTradeView extends StatelessWidget {
   }
 
   bool _canBuy(String commodity) {
+    if (_serviceRefused) return false;
     if (!port.sells(commodity)) return false;
     if (_remainingSupply(commodity) <= 0) return false;
     final price = port
@@ -188,6 +194,7 @@ class PortTradeView extends StatelessWidget {
   }
 
   bool _canSell(String commodity) {
+    if (_serviceRefused) return false;
     if (!port.buys(commodity)) return false;
     if (_remainingDemand(commodity) <= 0) return false;
     final price = port
@@ -199,6 +206,7 @@ class PortTradeView extends StatelessWidget {
   }
 
   void _buy(String commodity) {
+    if (_serviceRefused) return;
     final price = port
         .getEffectiveSellPriceFor(commodity, standing: _portStanding)
         .toInt();
@@ -240,6 +248,7 @@ class PortTradeView extends StatelessWidget {
   }
 
   void _sell(String commodity) {
+    if (_serviceRefused) return;
     final price = port
         .getEffectiveBuyPriceFor(commodity, standing: _portStanding)
         .toInt();
@@ -312,6 +321,10 @@ class PortTradeView extends StatelessWidget {
             accent: Colors.green.shade400,
           ),
           SizedBox(height: UiScale.spacing(6)),
+          if (_serviceRefused) ...[
+            _serviceRefusedCard(cs),
+            SizedBox(height: UiScale.spacing(10)),
+          ],
           _amountSelector(cs),
           SizedBox(height: UiScale.spacing(8)),
           _tradeTable(cs, mono),
@@ -329,7 +342,7 @@ class PortTradeView extends StatelessWidget {
             player: player,
             onPlayerUpdate: onPlayerUpdate,
             allSectors: allSectors,
-            onExecute: onExecuteTradeRoute,
+            onExecute: _serviceRefused ? null : onExecuteTradeRoute,
           ),
           SizedBox(height: UiScale.spacing(24)),
           _sectionLabel(
@@ -342,6 +355,42 @@ class PortTradeView extends StatelessWidget {
           LotteryWidget(player: player, onPlayerUpdate: onPlayerUpdate),
           SizedBox(height: UiScale.spacing(8)),
           _extrasSection(context, cs),
+        ],
+      ),
+    );
+  }
+
+  /// Shown when the port refuses service because of hostile faction standing.
+  /// Mirrors the refusal card in the Hardware Emporium.
+  Widget _serviceRefusedCard(ColorScheme cs) {
+    return Container(
+      width: double.infinity,
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: Colors.redAccent.withValues(alpha: 0.06),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: Colors.redAccent.withValues(alpha: 0.35)),
+      ),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(Icons.block_rounded, size: 32, color: Colors.redAccent),
+          const SizedBox(height: 8),
+          const Text(
+            'Service refused',
+            style: TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
+          ),
+          const SizedBox(height: 6),
+          Text(
+            'This port will not serve you while your standing '
+            'is $_portStanding (needs above ${Port.hostileServiceThreshold}). '
+            'Trade, hail, or stop shooting at their faction first.',
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              fontSize: 12,
+              color: cs.onSurface.withValues(alpha: 0.7),
+            ),
+          ),
         ],
       ),
     );
@@ -754,8 +803,12 @@ class PortTradeView extends StatelessWidget {
   }
 
   Widget _tradeRow(ColorScheme cs, String mono, String commodity) {
-    final buyPrice = port.getEffectiveBuyPrice(commodity);
-    final sellPrice = port.getEffectiveSellPrice(commodity);
+    // Same standing-adjusted prices the trade action and _canBuy/_canSell
+    // use, so the table cannot quote a different price from the one charged.
+    final buyPrice =
+        port.getEffectiveBuyPriceFor(commodity, standing: _portStanding);
+    final sellPrice =
+        port.getEffectiveSellPriceFor(commodity, standing: _portStanding);
     final icon = _commodityIcons[commodity] ?? Icons.shopping_cart_rounded;
     final label = _commodityLabels[commodity] ?? commodity;
     final amount = _playerAmount(commodity);

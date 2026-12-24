@@ -75,8 +75,8 @@ void main() {
 
     // Lookup destination sector.
     await tester.enterText(
-      find.byWidgetPredicate(
-          (w) => w is TextField && w.decoration?.labelText == 'Destination sector #'),
+      find.byWidgetPredicate((w) =>
+          w is TextField && w.decoration?.labelText == 'Destination sector #'),
       '2',
     );
     await tester.tap(find.text('Lookup'));

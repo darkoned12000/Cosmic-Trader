@@ -6,6 +6,7 @@ import 'package:cosmic_trader/core/faction_colors.dart';
 import 'package:cosmic_trader/core/tw_layout.dart';
 import 'package:cosmic_trader/data/models/npc_ship.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
+import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/data/storage/universe_storage.dart';
@@ -32,6 +33,10 @@ class GalaxyMap extends StatefulWidget {
   /// review H2). Empty scopes to the shared bucket (tests, early UI).
   final String playerId;
 
+  /// Owning pilot, used to price stored intel at the current faction standing.
+  /// Null in tests and early callers that do not need standing-adjusted prices.
+  final Player? player;
+
   /// When false, every sector is drawn and detailed as visited. Defaults to
   /// true so a caller that forgets the setting keeps the historical view
   /// rather than accidentally revealing the galaxy.
@@ -43,6 +48,7 @@ class GalaxyMap extends StatefulWidget {
     this.onSectorSelected,
     this.npcs = const [],
     this.playerId = '',
+    this.player,
     this.fogOfWar = true,
   });
 
@@ -650,6 +656,7 @@ class _GalaxyMapState extends State<GalaxyMap> with TickerProviderStateMixin {
           key: ValueKey(sector.id),
           sectorId: sector.id,
           sectorName: _visitedSectors.contains(sector.id) ? sector.name : null,
+          player: widget.player,
         ),
       ],
     );

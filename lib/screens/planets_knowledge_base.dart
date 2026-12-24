@@ -225,7 +225,7 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
               '',
               'Drones are a colony product, derived from what the three production tracks make rather than staffed from a track of their own, and they are counted separately from your ship\'s drones. A world that produces nothing produces no drones.',
               '',
-              'Invasion — attacking and capturing a defended world — is not implemented yet, so these figures are what the world will defend itself with rather than something you can currently test.',
+              'Invasion — attacking and capturing a defended world — is available from the planet screen: your drones assault the garrison while the world\'s defences fire back each wave, and a successful breach transfers ownership. The defence, shield and armour figures above describe what the world brings to that fight.',
             ],
           ),
           const SizedBox(height: 12),

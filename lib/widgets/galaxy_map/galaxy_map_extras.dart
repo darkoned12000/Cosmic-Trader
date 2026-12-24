@@ -1,6 +1,7 @@
 import 'dart:collection';
 import 'dart:math';
 import 'package:flutter/material.dart';
+import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
 import 'package:cosmic_trader/data/models/sector_knowledge.dart';
 import 'package:cosmic_trader/services/sector_knowledge_service.dart';
@@ -312,10 +313,12 @@ class SectorKnowledgeCard extends StatefulWidget {
     super.key,
     required this.sectorId,
     this.sectorName,
+    this.player,
   });
 
   final int sectorId;
   final String? sectorName;
+  final Player? player;
 
   @override
   State<SectorKnowledgeCard> createState() => _SectorKnowledgeCardState();
@@ -420,7 +423,7 @@ class _SectorKnowledgeCardState extends State<SectorKnowledgeCard> {
                     ),
                   )
                 else
-                  SectorIntelSummary(knowledge: k),
+                  SectorIntelSummary(knowledge: k, player: widget.player),
               ],
             );
           },

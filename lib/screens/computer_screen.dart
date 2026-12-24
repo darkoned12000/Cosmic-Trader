@@ -627,15 +627,27 @@ class _ComputerScreenState extends State<ComputerScreen> {
         // Effective, not base: drift, cash, region and scarcity move the
         // price the player actually pays, and sorting on the base would rank
         // a discounted port below a listed-cheaper one that costs more.
-        final pa = a.port!.getEffectiveBuyPriceFor(_filterCommodity!);
-        final pb = b.port!.getEffectiveBuyPriceFor(_filterCommodity!);
+        final pa = a.port!.getEffectiveBuyPriceFor(
+          _filterCommodity!,
+          standing: widget.player.standingAt(a.port!),
+        );
+        final pb = b.port!.getEffectiveBuyPriceFor(
+          _filterCommodity!,
+          standing: widget.player.standingAt(b.port!),
+        );
         return pb.compareTo(pa);
       });
     } else if (_sortBy == 'sell' && _filterCommodity != null) {
       ports = ports.where((s) => s.port!.sells(_filterCommodity!)).toList();
       ports.sort((a, b) {
-        final pa = a.port!.getEffectiveSellPriceFor(_filterCommodity!);
-        final pb = b.port!.getEffectiveSellPriceFor(_filterCommodity!);
+        final pa = a.port!.getEffectiveSellPriceFor(
+          _filterCommodity!,
+          standing: widget.player.standingAt(a.port!),
+        );
+        final pb = b.port!.getEffectiveSellPriceFor(
+          _filterCommodity!,
+          standing: widget.player.standingAt(b.port!),
+        );
         return pa.compareTo(pb);
       });
     } else if (_sortBy == 'nearest') {
@@ -1129,7 +1141,7 @@ class _ComputerScreenState extends State<ComputerScreen> {
                             children: [
                               Text(
                                 port.buys(c)
-                                    ? '${port.getEffectiveBuyPriceFor(c).toInt()} cr'
+                                    ? '${port.getEffectiveBuyPriceFor(c, standing: widget.player.standingAt(port)).toInt()} cr'
                                     : '-',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(
@@ -1161,7 +1173,7 @@ class _ComputerScreenState extends State<ComputerScreen> {
                             children: [
                               Text(
                                 port.sells(c)
-                                    ? '${port.getEffectiveSellPriceFor(c).toInt()} cr'
+                                    ? '${port.getEffectiveSellPriceFor(c, standing: widget.player.standingAt(port)).toInt()} cr'
                                     : '-',
                                 textAlign: TextAlign.right,
                                 style: TextStyle(

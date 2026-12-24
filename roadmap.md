@@ -85,7 +85,7 @@ This table clarifies where ideas come from so we don't lose track.
 - [~] **Communications** — Panel exists; real chat/mail/quest systems not fully implemented. **[TW][2050]**
 - [~] **Planet system** — Planet model/screen, colonization, production, citadel leveling, and timed construction are present; invasion combat/automation and some design phases remain. **[TW][2050]**
 - [~] **Faction standing** — Model exists; reputation changes/UI/consequences incomplete. **[TW][2050]**
-- [~] **Testing/quality** — Good unit/widget coverage exists (1,728 tests across 155 test files), including shell-level autopilot and trade-route executor coverage, but no CI pipeline and coverage is uneven across UI/simulation systems. **[2050]**
+- [~] **Testing/quality** — Good unit/widget coverage exists (1,735 tests across 157 test files), including shell-level autopilot and trade-route executor coverage, and CI now runs format, analyze and test (`tool/check.sh`), but coverage is uneven across UI/simulation systems. **[2050]**
 
 ---
 
@@ -99,7 +99,7 @@ This table clarifies where ideas come from so we don't lose track.
 - [ ] Add a lightweight "Current Sprint / Next Up" section at top of this file during active development. **[2050]**
 - [ ] Create issue labels/conventions: `phase:*`, `system:*`, `tw`, `swath`, `2050`, `bug`, `balance`, `tech-debt`. **[2050]**
 - [ ] Add a simple changelog (`CHANGELOG.md`) or "Shipped" section update process. **[2050]**
-- [ ] Add CI checks: `flutter analyze`, `dart format --set-exit-if-changed`, `flutter test`. **[2050]**
+- [x] Add CI checks: `flutter analyze`, `dart format --set-exit-if-changed`, `flutter test`. **[2050]** `.github/workflows/ci.yml` runs `tool/check.sh`; `flutter analyze --no-fatal-infos` allows only the SDK deprecation infos while still failing errors and warnings.
 - [ ] Establish minimum test targets for new systems (model/unit tests + one widget/smoke test). **[2050]**
 - [ ] Track technical debt items as checkboxes, not mental notes. **[2050]**
 
@@ -122,6 +122,7 @@ This table clarifies where ideas come from so we don't lose track.
 - [x] **Trade Finder / intel fixes** — `PortPairFinderService` accepts an optional `Player` and prices each live/no-snapshot quote per port with `player.standingAt(port)`; stored intel prices captured at neutral standing are re-priced with current standing; `visitedNoSnapshot` quotes live stock with `stockKnown: true`; `TradeLeg` uses `null` for unknown stock and `0` for known empty. **[SWATH][2050]**
 - [x] **Shell test coverage and seams** — `pumpExploreShell` helper, `SettingsStorage.forTesting`/`instanceForTest`, and shell tests for auto-refuel (success, no-credits, service refusal), hostile stop at target/start, Retreat/Relocate/no-fallback/no-previous-sector, guardrail stop, mid-run min-profit guardrail, Trade Run Report P&L/cycles, executor trade path, pre-run cargo handling and fog settings round-trip. **[2050]**
 - [x] **Lint/format cleanup** — cleared all non-deprecation `flutter analyze` infos in the touched code (including the `return`-in-`finally` in the explore run) and formatted touched files. **[2050]**
+- [x] **Trade consistency pass** — manual `PortTradeView` refusal card and disabled trade controls when `Port.deniesServiceTo`; `SectorIntelSummary` re-prices stored intel with current standing to match the Trade Finder; planet guide help text corrected for the shipped player invasion system; CI workflow and `tool/check.sh` added. **[2050]**
 
 ### Recent Fixes / Polish (2026-12-03)
 
