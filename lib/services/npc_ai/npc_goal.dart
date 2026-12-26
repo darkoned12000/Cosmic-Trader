@@ -8,6 +8,7 @@ enum NpcGoalType {
   flee,
   upgradeEquipment,
   raidPort,
+  invadePlanet,
   refuelEnergy,
   buyPort,
 }
@@ -37,6 +38,7 @@ class NpcGoal {
   int? get buyPortId => params['buyPortId'] as int?;
   int? get sellPortId => params['sellPortId'] as int?;
   String? get targetId => params['targetId'] as String?;
+  String? get planetId => params['planetId'] as String?;
   String? get commodity => params['commodity'] as String?;
   double? get buyPrice => params['buyPrice'] as double?;
 

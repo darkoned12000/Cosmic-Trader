@@ -184,6 +184,13 @@ bool _isGoalViable(
     case NpcGoalType.raidPort:
       return npc.personalityConfig.aggression > 0.6 &&
           _hasPortSectorReachable(npc, sectors);
+    case NpcGoalType.invadePlanet:
+      return PlanetInvasionAi.hasTarget(
+        npc,
+        sectors: sectors,
+        maxTravelDistance: npc.personalityConfig.maxTravelDistance,
+        safeZoneEnd: NpcAiService.safeZoneEnd,
+      );
     case NpcGoalType.patrol:
       return true;
     case NpcGoalType.flee:
@@ -258,6 +265,8 @@ NpcGoal? _instantiateGoal(
       return _createAttackGoal(npc, sectors, players, allNpcs);
     case NpcGoalType.raidPort:
       return _createRaidPortGoal(npc, sectors);
+    case NpcGoalType.invadePlanet:
+      return _createInvadePlanetGoal(npc, sectors);
     case NpcGoalType.flee:
       return null;
     case NpcGoalType.upgradeEquipment:
@@ -1023,6 +1032,25 @@ NpcGoal? _createAttackGoal(
     params: {
       'targetSectorId': bestTargetSectorId,
       if (bestTarget != null) 'targetId': bestTarget.id,
+    },
+  );
+}
+
+NpcGoal? _createInvadePlanetGoal(NpcShip npc, List<Sector> sectors) {
+  final target = PlanetInvasionAi.findTarget(
+    npc,
+    sectors: sectors,
+    maxTravelDistance: npc.personalityConfig.maxTravelDistance,
+    safeZoneEnd: NpcAiService.safeZoneEnd,
+  );
+  if (target == null) return null;
+  return NpcGoal(
+    type: NpcGoalType.invadePlanet,
+    status: NpcGoalStatus.travelling,
+    createdAt: DateTime.now(),
+    params: {
+      'targetSectorId': target.sectorId,
+      'planetId': target.planetId,
     },
   );
 }

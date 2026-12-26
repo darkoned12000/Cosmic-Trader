@@ -53,6 +53,8 @@ NpcShip _executeGoal(
       return _executeAttackGoal(npc, sectors, players, allNpcs, goal);
     case NpcGoalType.raidPort:
       return _executeRaidPortGoal(npc, sectors, allNpcs, goal);
+    case NpcGoalType.invadePlanet:
+      return _executeInvadePlanetGoal(npc, sectors, goal);
     case NpcGoalType.upgradeEquipment:
       return _executeUpgradeGoal(npc, sectors, goal);
     case NpcGoalType.refuelEnergy:
@@ -995,6 +997,104 @@ NpcShip _executeAttackGoal(
       currentGoal: goal.copyWith(status: NpcGoalStatus.complete),
     );
   }
+}
+
+/// Executes an invasion of the planet named by the goal.
+///
+/// The decision tree is [PlanetInvasionAi]'s; the fight is
+/// [InvasionService]'s; this only commits what they return to the planet and
+/// the attacking ship, and reports the outcome.
+NpcShip _executeInvadePlanetGoal(
+  NpcShip npc,
+  List<Sector> sectors,
+  NpcGoal goal,
+) {
+  if (npc.currentSectorId != goal.targetSectorId) return npc;
+
+  final sector = NpcAiService._findSector(sectors, goal.targetSectorId!);
+  if (sector == null) return npc.copyWith(clearGoal: true);
+  if (NpcAiService._isSafeZone(sector.id)) {
+    GameEventLog.global
+        .combat('[${npc.pilotName}] Invasion: cannot attack in safe zone '
+            'Sector ${sector.id}');
+    return npc.copyWith(clearGoal: true);
+  }
+
+  final planetId = goal.planetId;
+  Planet? planet;
+  for (final p in sector.planets) {
+    if (p.id == planetId) {
+      planet = p;
+      break;
+    }
+  }
+  if (planet == null || planet.isDestroyed) {
+    return npc.copyWith(clearGoal: true);
+  }
+
+  if (!PlanetInvasionAi.isWorthTaking(
+        planet,
+        actorFaction: npc.faction,
+        allWorlds: PlanetInvasionAi.allWorlds(sectors),
+      ) ||
+      !PlanetInvasionAi.canBeat(npc,
+          planet: planet, attackerDrones: npc.drones)) {
+    GameEventLog.global
+        .goal('[${npc.pilotName}] Invasion of ${planet.name} called off: '
+            'no longer a viable target');
+    return npc.copyWith(clearGoal: true);
+  }
+
+  final plan = InvasionService.plan(
+    world: WorldDefenseStats.forWorld(planet),
+    garrison: planet.activeGarrison,
+    garrisonPerAttack: InvasionService.defaultGarrisonWave,
+    attackerDrones: npc.drones,
+    attackerOdds: npc.shipDef.offensiveOdds,
+    attackerMaxDronesPerAttack: npc.shipDef.maxDronesPerAttack,
+    attackerHull: npc.hull,
+    attackerMaxHull: npc.maxHull,
+    attackerShields: npc.shields,
+    attackerMaxShields: npc.maxShields,
+  );
+
+  // Commit structure damage and garrison losses to the world.
+  planet.shield = plan.worldShieldsRemaining.toDouble();
+  planet.hull = plan.worldHullRemaining.toDouble();
+  if (plan.garrisonFought && plan.worldDronesLost > 0) {
+    planet.storedDrones =
+        (planet.storedDrones - plan.worldDronesLost).clamp(0, 1 << 30);
+    planet.assignGarrison(planet.garrisonDrones);
+  }
+
+  var updated = npc.copyWith(
+    drones:
+        (npc.drones - plan.attackerDronesLost).clamp(0, npc.shipDef.maxDrones),
+    shields:
+        (npc.shields - plan.attackerShieldsDamage).clamp(0, npc.maxShields),
+    hull: (npc.hull - plan.attackerHullDamage).clamp(0, npc.maxHull),
+  );
+
+  if (plan.breached) {
+    planet.owner = updated.faction;
+  }
+
+  final outcome = plan.breached
+      ? 'taken'
+      : plan.structureHeld
+          ? 'held by its citadel'
+          : 'repelled';
+  final line = '[${updated.pilotName}] Invasion of ${planet.name} in '
+      'Sector ${sector.id}: $outcome '
+      '(${plan.attackerDronesLost} drones lost, '
+      '${plan.worldDronesLost} garrison destroyed, '
+      '${plan.worldShieldsDamage + plan.worldHullDamage} citadel damage)';
+  GameEventLog.global.combat(line);
+  _logPlayerVisible(sector.id, LogType.combat, line);
+
+  return updated.copyWith(
+    currentGoal: goal.copyWith(status: NpcGoalStatus.complete),
+  );
 }
 
 NpcShip _executeRaidPortGoal(

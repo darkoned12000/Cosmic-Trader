@@ -105,9 +105,11 @@ If you have any recommendations for changes let me know.
   expire, and eligible player deposits can be reclaimed if a contract lapses.
 - **Buy and manage ports** — negotiate to acquire eligible ports, improve their defenses, adjust
   prices, and collect revenue.
-- **Claim planets** — scan worlds, claim unowned planets, transfer resources and colonists, and
-  develop colonies through Citadel levels. Homeworlds and backup worlds support faction
-  repopulation; player colony automation and planetary invasions are still in progress.
+- **Claim and conquer planets** — scan worlds, claim unowned planets, transfer resources and
+  colonists, and develop colonies through Citadel levels. Citadel shields and armour matter in
+  invasion: your drones must break the garrison *and* the citadel, and surviving citadel damage
+  can be repaired for credits. Homeworlds and backup worlds support faction repopulation, and NPC
+  factions also expand to unclaimed worlds and can invade worlds of their own.
 - **Take a break from trading** — try the lottery, hack port security, or play the frequency-jamming
   mini-game.
 - **Use your ship’s computer** — check port reports, rankings, faction lore, bounties, and economy
@@ -183,8 +185,8 @@ The first three are selectable when creating a pilot; Pirates are currently an N
 
 The roadmap is evolving alongside development. Current areas of work include:
 
-- **Complete the planet loop** — automate player-colony production, connect colony output to nearby
-  markets, and add planetary invasion gameplay.
+- **Complete the planet loop** — automate player-colony management, connect colony output to
+  nearby markets, and deepen planetary combat beyond the current planned invasion exchange.
 - **More reasons to explore** — introduce missions, persistent galaxy events, and new ways to act
   on faction relationships.
 - **More ship options** — add an in-galaxy shipyard and continue expanding ship content.

@@ -405,15 +405,21 @@ class WorldForging {
     for (final n in pool) {
       if (!taken.contains(n)) return n;
     }
-    // The name pool is 100 entries and a sector holds at most a handful, so
-    // this is unreachable in practice — but a collision would be a visible
-    // duplicate label on two worlds in the same list.
+    // The finite pool in `Planet.planetNames` and a sector holding at most a
+    // handful of worlds make this path unreachable in practice — but a
+    // collision would be a visible duplicate label on two worlds in one list,
+    // so the fallback checks the sector's names as well.
     //
     // No type in the fallback. This string is prefilled into the naming dialog,
     // which is shown *before* the launch is committed — a name reading
     // "Ice 7-4182" would hand over the roll to a player who is still free to
     // abort, which is the one thing that dialog must not do.
-    return 'Sector ${sector.id}-${rng.nextInt(9999)}';
+    var fallback = 'Sector ${sector.id}-${rng.nextInt(9999)}';
+    var guard = 0;
+    while (taken.contains(fallback) && guard++ < 1000) {
+      fallback = 'Sector ${sector.id}-${rng.nextInt(9999)}';
+    }
+    return fallback;
   }
 
   /// Delegates to [Planet.randomImageFor]. It used to return the **bare file

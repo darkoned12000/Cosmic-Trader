@@ -80,6 +80,7 @@ class PersonalityConfig {
       goalWeights: {
         NpcGoalType.attack: 0.40,
         NpcGoalType.raidPort: 0.20,
+        NpcGoalType.invadePlanet: 0.25,
         NpcGoalType.tradeRoute: 0.20,
         NpcGoalType.upgradeEquipment: 0.10,
         NpcGoalType.explore: 0.10,
@@ -93,6 +94,7 @@ class PersonalityConfig {
     NpcPersonality.duranWarlord: PersonalityConfig(
       goalWeights: {
         NpcGoalType.attack: 0.50,
+        NpcGoalType.invadePlanet: 0.20,
         NpcGoalType.upgradeEquipment: 0.20,
         NpcGoalType.patrol: 0.10,
         NpcGoalType.tradeRoute: 0.05,
@@ -108,6 +110,7 @@ class PersonalityConfig {
       goalWeights: {
         NpcGoalType.raidPort: 0.35,
         NpcGoalType.attack: 0.25,
+        NpcGoalType.invadePlanet: 0.15,
         NpcGoalType.tradeRoute: 0.20,
         NpcGoalType.buyPort: 0.10,
         NpcGoalType.explore: 0.05,
@@ -166,6 +169,7 @@ class PersonalityConfig {
       goalWeights: {
         NpcGoalType.attack: 0.45,
         NpcGoalType.raidPort: 0.25,
+        NpcGoalType.invadePlanet: 0.15,
         NpcGoalType.tradeRoute: 0.10,
       },
       aggression: 0.8,
@@ -178,6 +182,7 @@ class PersonalityConfig {
       goalWeights: {
         NpcGoalType.raidPort: 0.45,
         NpcGoalType.attack: 0.25,
+        NpcGoalType.invadePlanet: 0.15,
         NpcGoalType.tradeRoute: 0.10,
       },
       aggression: 0.85,

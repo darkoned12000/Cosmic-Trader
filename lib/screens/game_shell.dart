@@ -5,6 +5,7 @@ import 'package:cosmic_trader/core/tw_layout.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/game_settings.dart';
 import 'package:cosmic_trader/data/models/npc_ship.dart';
+import 'package:cosmic_trader/data/models/planet.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
@@ -168,10 +169,22 @@ class _GameShellState extends State<GameShell> {
     tickInterval: const Duration(seconds: 30),
   );
 
+  /// Pushes the active settings into the planet economy/clock rules.
+  ///
+  /// Kept as one call so the runtime rules and `_settings` cannot drift; a
+  /// future multiplayer server would own the same values rather than a client.
+  void _applyPlanetEconomy() {
+    PlanetEconomy.apply(
+      productionMultiplier: _settings.planetProductionMultiplier,
+      persistentWorldMode: _settings.persistentWorldMode,
+    );
+  }
+
   @override
   void initState() {
     super.initState();
     _player = widget.initialPlayer;
+    _applyPlanetEconomy();
     _loadSettings();
     _loadNpcs();
     _loadHudSectors();
@@ -379,6 +392,7 @@ class _GameShellState extends State<GameShell> {
     if (saved != null && mounted) {
       setState(() => _settings = saved);
     }
+    if (mounted) _applyPlanetEconomy();
   }
 
   Future<void> _handleRegenerateUniverse(GameSettings settings) async {
@@ -440,6 +454,7 @@ class _GameShellState extends State<GameShell> {
         }
         _bustUniverseKeys();
       });
+      _applyPlanetEconomy();
       _knowledgeSectorId = null;
       _knowledgeCapturedIntel = false;
       SectorKnowledgeService.instance.forgetArrival();
@@ -530,6 +545,7 @@ class _GameShellState extends State<GameShell> {
     // the player has already toggled, and the save handles its own errors.
     if (mounted) {
       setState(() => _settings = updated);
+      _applyPlanetEconomy();
     }
     await SettingsStorage.instance.save(updated);
   }
@@ -967,21 +983,29 @@ class _GameShellState extends State<GameShell> {
     var p = outcome.port;
     var player = outcome.player;
 
-    // Donate whatever could not be sold here.
+    // Donate whatever could not be sold here. Colonists are not a commodity:
+    // they stay in the hold rather than being poured into a port's supply.
     final leftover = Map<String, int>.from(player.cargo);
     if (leftover.isNotEmpty) {
       final supply = Map<String, int>.from(p.supply);
+      final kept = <String, int>{};
       var donated = 0;
       for (final entry in leftover.entries) {
         if (entry.value <= 0) continue;
+        if (entry.key == 'colonists') {
+          kept[entry.key] = entry.value;
+          continue;
+        }
         supply[entry.key] = (supply[entry.key] ?? 0) + entry.value;
         donated += entry.value;
       }
-      p = p.copyWith(supply: supply);
-      player = player.copyWith(
-        cargo: const {},
-        cargoUsed: (player.cargoUsed - donated).clamp(0, 999999),
-      );
+      if (donated > 0) {
+        p = p.copyWith(supply: supply);
+        player = player.copyWith(
+          cargo: kept,
+          cargoUsed: (player.cargoUsed - donated).clamp(0, 999999),
+        );
+      }
     }
 
     sector.port = p;

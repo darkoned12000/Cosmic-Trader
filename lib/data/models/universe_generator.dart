@@ -37,6 +37,10 @@ class UniverseGenerator {
   /// load an empty roster.
   List<NpcShip> generatedNpcs = [];
 
+  /// Every planet name minted in the current generate() call, so generated
+  /// worlds never share a name within a sector or across the galaxy.
+  final Set<String> _planetNamesInUse = <String>{};
+
   // ---------------------------------------------------------------------------
   // Public API
   // ---------------------------------------------------------------------------
@@ -1074,6 +1078,19 @@ class UniverseGenerator {
 
   void _assignPlanets(List<Sector> sectors, math.Random rng) {
     final perSector = settings.planetsPerSector.clamp(1, 5);
+    _planetNamesInUse
+      ..clear()
+      // Reserve the fixed capital names before any generic world is named, so a
+      // random world cannot be called "Celestara" or "Vionis" and collide with
+      // the faction homeworld assigned at the end of this phase.
+      ..addAll([
+        for (final faction in [
+          FactionClass.duran,
+          FactionClass.vinari,
+          FactionClass.trader,
+        ])
+          if (_homeworldName(faction) case final name?) name,
+      ]);
 
     // FedSpace: guarantee worlds in a few sectors.
     for (final s in sectors) {
@@ -1340,9 +1357,12 @@ class UniverseGenerator {
     final baseArmor = 1000 + defenseLevel * 2000;
     final level = 1;
     final cost = Planet.levelUpCosts[level - 1];
+    // Drawn at the same point in the RNG sequence as the original inline name
+    // expression (after defenseLevel, before storedDrones/image) so unchanged
+    // seeds keep their planet layout.
+    final name = _uniquePlanetName(baseName, sector, rng);
     return Planet(
-      name: Planet.generateVariantName(
-          baseName, sector.id * 7 + rng.nextInt(9999)),
+      name: name,
       planetType: type,
       atmosphere: Planet.planetAtmospheres[type]?.atmosphere ?? 'Unknown',
       productionEfficiency: (efficiency * 10).roundToDouble() / 10,
@@ -1361,6 +1381,28 @@ class UniverseGenerator {
       imagePath: _randomPlanetImage(type, rng),
       scanned: false,
     );
+  }
+
+  /// Picks a planet name that is unique across the whole generated galaxy.
+  ///
+  /// The first attempt uses the original seeded variant rule (one `nextInt`
+  /// draw). Collisions retry with deterministic seed offsets rather than extra
+  /// RNG draws, so the rest of universe generation sees exactly the same random
+  /// sequence as before and existing seeds keep their planet layout. A final
+  /// `"<base> <sector>-<n>"` fallback guarantees termination.
+  String _uniquePlanetName(String baseName, Sector sector, math.Random rng) {
+    final firstSeed = sector.id * 7 + rng.nextInt(9999);
+    for (var attempt = 0; attempt < 80; attempt++) {
+      final candidate =
+          Planet.generateVariantName(baseName, firstSeed + attempt * 100);
+      if (_planetNamesInUse.add(candidate)) return candidate;
+    }
+    var n = 1;
+    while (true) {
+      final candidate = '$baseName ${sector.id}-$n';
+      if (_planetNamesInUse.add(candidate)) return candidate;
+      n++;
+    }
   }
 
   /// Delegates to [Planet.randomImageFor] so the asset prefix is applied in

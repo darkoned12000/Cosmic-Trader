@@ -2,11 +2,13 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:cosmic_trader/data/models/planet.dart';
+import 'package:cosmic_trader/data/models/planet_classes.dart';
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/widgets/planet/planet_colony_card.dart';
 import 'package:cosmic_trader/widgets/planet/planet_construction_panel.dart';
 import 'package:cosmic_trader/widgets/planet/planet_defense_card.dart';
 import 'package:cosmic_trader/widgets/planet/planet_info_row.dart';
+import 'package:cosmic_trader/widgets/planet/planet_invasion_dialog.dart';
 import 'package:cosmic_trader/widgets/planet/planet_market_panel.dart';
 import 'package:cosmic_trader/widgets/planet/planet_mini_controls.dart';
 import 'package:cosmic_trader/widgets/planet/planet_resources_card.dart';
@@ -376,6 +378,37 @@ class _PlanetScreenState extends State<PlanetScreen> {
     }
   }
 
+  /// Restores a damaged citadel's shields and armour for credits.
+  ///
+  /// The repair arithmetic lives on [Planet] (`repairDefenses`,
+  /// `defenseRepairCost`), while the screen owns the wallet, the repaint and
+  /// the write.
+  Future<void> _repairDefenses(Planet planet) async {
+    final sector = _currentSector;
+    if (sector == null || !planet.needsDefenseRepair) return;
+    final cost = planet.defenseRepairCost;
+    if (widget.player.credits < cost) {
+      _notify('Need ${compact(cost)} cr to repair ${planet.name}\'s citadel.');
+      return;
+    }
+    if (!planet.repairDefenses()) return;
+    final updated = widget.player.copyWith(
+      credits: widget.player.credits - cost,
+    );
+    widget.onPlayerUpdate(updated);
+    if (mounted) setState(() {});
+    final wrote = await _persist(sector);
+    if (!wrote && mounted) {
+      _notify(
+        'Citadel repaired, but the universe could not be saved — '
+        'it may not survive a restart.',
+      );
+    }
+    ActionLogProvider.global.info(
+      'Repaired ${planet.name}\'s citadel for $cost cr',
+    );
+  }
+
   Future<void> _scanPlanet() async {
     final sector = _currentSector;
     final planet = _resolvePlanet(sector);
@@ -636,10 +669,10 @@ class _PlanetScreenState extends State<PlanetScreen> {
                               borderRadius: BorderRadius.circular(8),
                               child: Image.asset(
                                 planet.imagePath!,
-                                height: 100,
+                                height: 150,
                                 fit: BoxFit.contain,
                                 errorBuilder: (_, __, ___) => Container(
-                                  height: 100,
+                                  height: 150,
                                   color: cs.surfaceContainerHighest,
                                   child: Center(
                                     child: Icon(
@@ -676,6 +709,10 @@ class _PlanetScreenState extends State<PlanetScreen> {
                   // The card asks for a **size**, not a delta, so it never has to
                   // know the bounds; the model clamps and this commits the write.
                   onGarrisonChange: (count) => _setGarrison(planet, count),
+                  onRepair: planet.owner == widget.player.faction &&
+                          planet.needsDefenseRepair
+                      ? () => _repairDefenses(planet)
+                      : null,
                 );
                 if (constraints.maxWidth < 560) {
                   return Column(
@@ -804,39 +841,42 @@ class _PlanetScreenState extends State<PlanetScreen> {
               label: const Text('Claim'),
             ),
           ),
-        if (planet.owner == null) const SizedBox(width: 12),
-        Expanded(
-          child: Tooltip(
-            // Tap-triggered, not the default long press: hover works for free on
-            // desktop, but on a touch screen the reason a control is unavailable
-            // is exactly the thing nobody can discover.
-            triggerMode: TooltipTriggerMode.tap,
-            message: 'Send your drones against the garrison. They are lost '
-                'whichever way it goes \u2014 a repelled raid still costs you, '
-                'and a world you cannot take may still cost you the hull.',
-            child: OutlinedButton.icon(
-              // **Live.** This button was disabled for three commits with a
-              // tooltip saying invasion was not implemented, and that was the
-              // right call: it used to log `Attacking ${planet.name}...` and then
-              // do nothing, which is a past-tense claim about an action that
-              // never happens — the most expensive kind of lie in a game. The
-              // expensive instance of that class was a detonation line saying
-              // "your notoriety **rises**" after the scale went signed: the number
-              // was right and the sentence was the loudest thing on screen.
-              //
-              // It shipped disabled rather than removed so the feature stayed
-              // visible while it was pending, which is the same instinct as the
-              // present-but-disabled garrison controls on the Defense card.
-              onPressed: () => _invadePlanet(planet),
-              icon: const Icon(Icons.local_fire_department_rounded, size: 18),
-              label: const Text('Attack'),
-              style: OutlinedButton.styleFrom(
-                foregroundColor: cs.error,
-                side: BorderSide(color: cs.error.withValues(alpha: 0.5)),
+        if (planet.owner != null)
+          Expanded(
+            child: Tooltip(
+              // Tap-triggered, not the default long press: hover works for free
+              // on desktop, but on a touch screen the reason a control is
+              // unavailable is exactly the thing nobody can discover.
+              triggerMode: TooltipTriggerMode.tap,
+              message: 'Send your drones against the garrison and citadel. '
+                  'Surviving drones damage the world\'s shields, then its '
+                  'armour; the world keeps fighting until both are broken. '
+                  'Drones and hull damage are committed either way.',
+              child: OutlinedButton.icon(
+                // **Live.** This button was disabled for three commits with a
+                // tooltip saying invasion was not implemented, and that was the
+                // right call: it used to log `Attacking ${planet.name}...` and
+                // then do nothing, which is a past-tense claim about an action
+                // that never happens — the most expensive kind of lie in a
+                // game. The expensive instance of that class was a detonation
+                // line saying "your notoriety **rises**" after the scale went
+                // signed: the number was right and the sentence was the loudest
+                // thing on screen.
+                //
+                // It shipped disabled rather than removed so the feature stayed
+                // visible while it was pending, which is the same instinct as
+                // the present-but-disabled garrison controls on the Defense
+                // card.
+                onPressed: () => _invadePlanet(planet),
+                icon: const Icon(Icons.local_fire_department_rounded, size: 18),
+                label: const Text('Attack'),
+                style: OutlinedButton.styleFrom(
+                  foregroundColor: cs.error,
+                  side: BorderSide(color: cs.error.withValues(alpha: 0.5)),
+                ),
               ),
             ),
           ),
-        ),
       ],
     );
   }
@@ -936,6 +976,9 @@ class _PlanetScreenState extends State<PlanetScreen> {
       '$price cr each, $hops ${hops == 1 ? 'hop' : 'hops'} away.',
       'Each shipment costs $shipmentEnergy energy, whatever the size — so send '
           'them in one lot rather than many.',
+      'You can also haul them yourself: Load takes reserve colonists from a '
+          'world into your cargo hold, and Unload lands them on a world. Your '
+          'cargo hold is the limit.',
     ];
     if (source.isOrphan) {
       buffer.add(
@@ -953,23 +996,34 @@ class _PlanetScreenState extends State<PlanetScreen> {
     final amount = _transferAmounts[type] ?? 10;
     final isColonists = type == 'colonists';
 
-    // Colonists still ship through ColonistSupply: distance-priced credits plus
-    // a per-shipment energy cost, and the physical cargo half is still to come.
-    // Everything else is now a plain haul between the hold and the store.
+    // Colonists can be bought (the abstract homeworld shipment in Recruit) or
+    // hauled physically: reserve colonists can be Loaded into the cargo hold
+    // and Unloaded onto another world. Everything else is a plain haul between
+    // the hold and the store.
     final pricePerUnit =
         isColonists && sector != null ? _priceFor(type, sector) : 0;
     final depositCost = amount * pricePerUnit;
     final shipmentEnergy = sector == null
         ? 0
         : ColonistSupply.energyPerShipment(widget.player, _hopsFor(sector));
-    final inHold = isColonists ? 0 : (widget.player.cargo[type] ?? 0);
-    final holdSpace = widget.player.maxCargo - widget.player.cargoUsed;
-    // The most that can move in one action: enough goods in the right place, and
-    // enough room on the receiving side. Shared by the `+` ceiling and the Max
-    // button so the number on screen is the number that will be transferred.
-    final storeRoom = max - stored;
+    final inHold = widget.player.cargo[type] ?? 0;
+    final holdSpace =
+        (widget.player.maxCargo - widget.player.cargoUsed).clamp(0, 1 << 30);
+
+    // The most that can move in one action: enough goods in the right place,
+    // and enough room on the receiving side. Shared by the `+` ceiling and the
+    // Max button so the number on screen is the number that will be
+    // transferred. For colonists, loading is limited to the unassigned reserve
+    // and unloading to the population ceiling (counting in-transit arrivals).
+    final storeRoom = isColonists
+        ? (planet.colonistMax - planet.population - planet.colonistsInTransit)
+            .clamp(0, max)
+        : (max - stored).clamp(0, 1 << 30);
+    final loadable = isColonists ? planet.reserveColonists : stored;
+    final unloadCap = inHold < storeRoom ? inHold : storeRoom;
+    final loadCap = loadable < holdSpace ? loadable : holdSpace;
     final maxMovable = isColonists
-        ? 0
+        ? (unloadCap > loadCap ? unloadCap : loadCap)
         : (inHold < storeRoom ? inHold : storeRoom).clamp(0, holdSpace);
 
     // A deposit needs units in the hold and any room on the world; a withdrawal
@@ -982,12 +1036,15 @@ class _PlanetScreenState extends State<PlanetScreen> {
     // the one load that would have fitted. The handlers clamp to
     // `min(stored, space)`, so the button only has to say "yes, some of this
     // can move".
-    final canDeposit = isColonists
-        ? (widget.player.credits >= depositCost &&
-            stored + planet.colonistsInTransit < max &&
-            widget.player.energy >= shipmentEnergy)
-        : (inHold > 0 && stored < max);
-    final canWithdraw = !isColonists && stored > 0 && holdSpace > 0;
+    final canUnload = inHold > 0 && storeRoom > 0;
+    final canLoad = loadable > 0 && holdSpace > 0;
+    final canRecruit = isColonists &&
+        amount > 0 &&
+        widget.player.credits >= depositCost &&
+        stored + planet.colonistsInTransit < max &&
+        widget.player.energy >= shipmentEnergy;
+    final canDeposit = canUnload;
+    final canWithdraw = canLoad;
     final label = type[0].toUpperCase() + type.substring(1);
 
     return Column(
@@ -1055,7 +1112,11 @@ class _PlanetScreenState extends State<PlanetScreen> {
                 // credits change hands on an unload or a load. What the player
                 // actually needs to see is how much of the goods is already in
                 // the hold, because that is what bounds a deposit.
-                isColonists ? '${pricePerUnit}cr' : 'hold ${compact(inHold)}',
+                isColonists
+                    ? (inHold > 0
+                        ? 'hold ${compact(inHold)}'
+                        : '${pricePerUnit}cr')
+                    : 'hold ${compact(inHold)}',
                 textAlign: TextAlign.right,
                 maxLines: 1,
                 overflow: TextOverflow.ellipsis,
@@ -1089,13 +1150,18 @@ class _PlanetScreenState extends State<PlanetScreen> {
             PlanetMiniStepper(Icons.add_rounded, () {
               // Bounded by whatever can actually move, so the figure is always
               // actionable on at least one button rather than reachable on
-              // neither. Colonists have their own ceiling: they cost credits.
+              // neither. Colonists also have a recruit ceiling: they cost
+              // credits, so a player with no reserve can still set an amount
+              // to recruit.
               final int ceiling;
               if (isColonists) {
                 final byCredits = widget.player.credits ~/
                     (pricePerUnit > 0 ? pricePerUnit : 1);
-                ceiling = (storeRoom < byCredits ? storeRoom : byCredits)
-                    .clamp(0, max);
+                final recruitCeiling =
+                    (storeRoom < byCredits ? storeRoom : byCredits)
+                        .clamp(0, max);
+                ceiling =
+                    maxMovable > recruitCeiling ? maxMovable : recruitCeiling;
               } else {
                 ceiling = maxMovable;
               }
@@ -1107,7 +1173,7 @@ class _PlanetScreenState extends State<PlanetScreen> {
             // One action instead of a held button's worth of taps. Sets the
             // amount rather than transferring directly, so the player can see
             // what is about to move and then press Unload or Load.
-            if (!isColonists && maxMovable > 0)
+            if (maxMovable > 0)
               Padding(
                 padding: const EdgeInsets.only(left: 4, right: 2),
                 child: InkWell(
@@ -1127,24 +1193,44 @@ class _PlanetScreenState extends State<PlanetScreen> {
                   ),
                 ),
               ),
-            const Spacer(),
-            if (isColonists)
-              PlanetMiniButton(
-                  'Recruit', Colors.green, canDeposit && depositCost > 0, () {
-                _recruitColonists(type, amount, depositCost, planet);
-              })
-            else ...[
-              // Labels say which way the goods move, because "Dep"/"Wdr" is
-              // ambiguous about whether it is the planet or the ship that is
-              // being unloaded. The icons carry the same information.
-              PlanetMiniButton('Unload', Colors.blue, canDeposit, () {
-                _depositToPlanet(type, amount, planet);
-              }),
-              const SizedBox(width: 4),
-              PlanetMiniButton('Load', Colors.orange, canWithdraw, () {
-                _withdrawToShip(type, amount, planet);
-              }),
-            ],
+            const SizedBox(width: 4),
+            Expanded(
+              child: Wrap(
+                alignment: WrapAlignment.end,
+                crossAxisAlignment: WrapCrossAlignment.center,
+                spacing: 4,
+                runSpacing: 4,
+                children: isColonists
+                    ? [
+                        // Physical route: Unload lands colonists from the
+                        // hold, Load takes reserve colonists off the world.
+                        // Recruit remains the abstract homeworld shipment.
+                        PlanetMiniButton('Unload', Colors.blue, canDeposit, () {
+                          _depositToPlanet(type, amount, planet);
+                        }),
+                        PlanetMiniButton('Load', Colors.orange, canWithdraw,
+                            () {
+                          _withdrawToShip(type, amount, planet);
+                        }),
+                        PlanetMiniButton('Recruit', Colors.green,
+                            canRecruit && depositCost > 0, () {
+                          _recruitColonists(type, amount, depositCost, planet);
+                        }),
+                      ]
+                    : [
+                        // Labels say which way the goods move, because
+                        // "Dep"/"Wdr" is ambiguous about whether it is the
+                        // planet or the ship that is being unloaded.
+                        PlanetMiniButton('Unload', Colors.blue, canDeposit, () {
+                          _depositToPlanet(type, amount, planet);
+                        }),
+                        PlanetMiniButton('Load', Colors.orange, canWithdraw,
+                            () {
+                          _withdrawToShip(type, amount, planet);
+                        }),
+                      ],
+              ),
+            ),
           ],
         ),
       ],
@@ -1490,12 +1576,19 @@ class _PlanetScreenState extends State<PlanetScreen> {
     if (sector == null) return;
 
     final held = widget.player.cargo[type] ?? 0;
-    final room = _maxFor(type, planet) - _storedFor(type, planet);
+    final room = type == 'colonists'
+        ? (planet.colonistMax - planet.population - planet.colonistsInTransit)
+            .clamp(0, planet.colonistMax)
+        : (_maxFor(type, planet) - _storedFor(type, planet)).clamp(0, 1 << 30);
     final moved = amount < held ? amount : held;
     final movedFits = moved < room ? moved : room;
     if (movedFits <= 0) return;
 
-    _applyToStore(type, planet, movedFits);
+    if (type == 'colonists') {
+      planet.population += movedFits;
+    } else {
+      _applyToStore(type, planet, movedFits);
+    }
     final cargo = Map<String, int>.from(widget.player.cargo);
     final left = held - movedFits;
     if (left > 0) {
@@ -1509,10 +1602,11 @@ class _PlanetScreenState extends State<PlanetScreen> {
     ));
 
     await _persist(sector);
-    ActionLogProvider.global.info(
-      'Unloaded ${compact(movedFits)} $type to ${planet.name}'
-      '${movedFits < amount ? ' (store was full)' : ''}',
-    );
+    ActionLogProvider.global.info(type == 'colonists'
+        ? 'Unloaded ${compact(movedFits)} colonists to ${planet.name}'
+            '${movedFits < amount ? ' (population cap reached)' : ''}'
+        : 'Unloaded ${compact(movedFits)} $type to ${planet.name}'
+            '${movedFits < amount ? ' (store was full)' : ''}');
     if (mounted) setState(() {});
   }
 
@@ -1529,13 +1623,22 @@ class _PlanetScreenState extends State<PlanetScreen> {
     final sector = _currentSector;
     if (sector == null) return;
 
-    final stored = _storedFor(type, planet);
-    final space = widget.player.maxCargo - widget.player.cargoUsed;
+    // For colonists, only the unassigned reserve may board a ship; assigned
+    // workers stay on their tracks unless the player reassigns them first.
+    final stored = type == 'colonists'
+        ? planet.reserveColonists
+        : _storedFor(type, planet);
+    final space =
+        (widget.player.maxCargo - widget.player.cargoUsed).clamp(0, 1 << 30);
     final moved = amount < stored ? amount : stored;
     final movedFits = moved < space ? moved : space;
     if (movedFits <= 0) return;
 
-    _applyToStore(type, planet, -movedFits);
+    if (type == 'colonists') {
+      planet.population -= movedFits;
+    } else {
+      _applyToStore(type, planet, -movedFits);
+    }
     final cargo = Map<String, int>.from(widget.player.cargo);
     cargo[type] = (cargo[type] ?? 0) + movedFits;
     widget.onPlayerUpdate(widget.player.copyWith(
@@ -1544,10 +1647,11 @@ class _PlanetScreenState extends State<PlanetScreen> {
     ));
 
     await _persist(sector);
-    ActionLogProvider.global.info(
-      'Loaded ${compact(movedFits)} $type from ${planet.name}'
-      '${movedFits < amount ? ' (hold is full)' : ''}',
-    );
+    ActionLogProvider.global.info(type == 'colonists'
+        ? 'Loaded ${compact(movedFits)} colonists from ${planet.name}'
+            '${movedFits < amount ? ' (limit reached)' : ''}'
+        : 'Loaded ${compact(movedFits)} $type from ${planet.name}'
+            '${movedFits < amount ? ' (hold is full)' : ''}');
     if (mounted) setState(() {});
   }
 
@@ -1593,11 +1697,20 @@ class _PlanetScreenState extends State<PlanetScreen> {
     final world = WorldDefenseStats.forWorld(planet);
     final garrison = planet.activeGarrison;
 
+    final selectedDrones = await showPlanetInvasionPreview(
+      context,
+      planet: planet,
+      player: widget.player,
+      world: world,
+      garrison: garrison,
+    );
+    if (selectedDrones == null || !mounted) return;
+
     final plan = InvasionService.plan(
       world: world,
       garrison: garrison,
       garrisonPerAttack: InvasionService.defaultGarrisonWave,
-      attackerDrones: widget.player.drones,
+      attackerDrones: selectedDrones,
       attackerOdds: widget.player.offensiveOdds,
       attackerMaxDronesPerAttack: widget.player.maxDronesPerAttack,
       attackerHull: widget.player.hull,
@@ -1628,6 +1741,12 @@ class _PlanetScreenState extends State<PlanetScreen> {
       planet.assignGarrison(planet.garrisonDrones);
     }
 
+    // The citadel's shields and armour take whatever the survivors hit them
+    // with. A raid that strips the garrison but not the citadel leaves a real
+    // scar, which is what makes a high tier cost more than one raid.
+    planet.shield = plan.worldShieldsRemaining.toDouble();
+    planet.hull = plan.worldHullRemaining.toDouble();
+
     if (plan.breached) {
       // **No `assignGarrison(0)` here, deliberately.** A breach means the garrison
       // was wiped, so its stock is already zero and the clamp above has taken the
@@ -1649,46 +1768,26 @@ class _PlanetScreenState extends State<PlanetScreen> {
     if (mounted) setState(() {});
     await _persist(sector);
 
-    final took = plan.breached ? 'taken' : 'repelled';
+    final took = plan.breached
+        ? 'taken'
+        : plan.structureHeld
+            ? 'held by its citadel'
+            : 'repelled';
     ActionLogProvider.global.combat(
       'Invasion of ${planet.name} $took \u2014 '
       '${plan.attackerDronesLost} drones lost, '
-      '${plan.worldDronesLost} garrison drones destroyed.',
+      '${plan.worldDronesLost} garrison drones destroyed, '
+      '${plan.worldShieldsDamage + plan.worldHullDamage} citadel damage.',
     );
-    if (mounted) await _showInvasionResult(planet, plan);
-  }
-
-  Future<void> _showInvasionResult(Planet planet, InvasionPlan plan) async {
-    final lines = <String>[
-      if (!plan.garrisonFought)
-        '${planet.name}\'s guns destroyed your ship before its garrison fired.'
-      else if (plan.breached)
-        '${planet.name} is taken. Its garrison is broken.'
-      else
-        'Repelled. ${planet.name}\'s garrison held.',
-      '',
-      'Drones lost: ${plan.attackerDronesLost} '
-          '(of ${widget.player.drones + plan.attackerDronesLost} committed)',
-      'Garrison drones destroyed: ${plan.worldDronesLost}',
-      if (plan.worldDronesRemaining > 0)
-        'Garrison remaining: ${plan.worldDronesRemaining}',
-      if (plan.attackerShieldsDamage > 0)
-        'Shields: -${plan.attackerShieldsDamage}',
-      if (plan.attackerHullDamage > 0) 'Hull: -${plan.attackerHullDamage}',
-    ];
-    await showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: Text(plan.breached ? 'World taken' : 'Invasion repelled'),
-        content: SingleChildScrollView(child: Text(lines.join('\n'))),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(context),
-            child: const Text('Close'),
-          ),
-        ],
-      ),
-    );
+    if (mounted) {
+      await showPlanetInvasionResult(
+        context,
+        planet: planet,
+        plan: plan,
+        worldBefore: world,
+        garrisonBefore: garrison,
+      );
+    }
   }
 
   Future<void> _claimPlanet(Planet planet) async {
@@ -2026,6 +2125,8 @@ class _PlanetScreenState extends State<PlanetScreen> {
     // invisible unless a test names the expected string.
     final fromTitle = Planet.levelTitles[from - 1];
     final toTitle = Planet.levelTitles[to - 1];
+    final currentAbility = citadelTierAbilities[from];
+    final nextAbility = citadelTierAbilities[to];
 
     Future<void> show() => showDialog<void>(
           context: context,
@@ -2064,6 +2165,13 @@ class _PlanetScreenState extends State<PlanetScreen> {
                         'Storage',
                         'x${_scale(Planet.levelStorageScale[from])}',
                         'x${_scale(Planet.levelStorageScale[to])}'),
+                    if (nextAbility != null)
+                      _benefitRow(
+                        ctx,
+                        'Tier system',
+                        currentAbility?.name ?? 'none',
+                        '${nextAbility.name} ${nextAbility.status.label}',
+                      ),
                     const SizedBox(height: 12),
                     _previewStat(
                       ctx,

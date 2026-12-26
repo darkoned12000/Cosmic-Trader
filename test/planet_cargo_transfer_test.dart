@@ -216,4 +216,86 @@ void main() {
       expect(find.textContaining('hold'), findsWidgets);
     });
   });
+
+  group('colonists are physical cargo too', () {
+    testWidgets('Load moves reserve colonists into the hold', (tester) async {
+      await pump(tester, playerWith());
+
+      // Rows are minerals, organics, industrial, drones, colonists.
+      await tester.tap(find.text('Load').at(4));
+      await tester.pumpAndSettle();
+
+      final after = seen.last;
+      expect(after.cargo['colonists'], 10);
+      expect(after.cargoUsed, 10);
+      final disk = await onDisk();
+      expect(disk.population, 9990);
+      expect(disk.reserveColonists, 990,
+          reason: 'only reserve colonists leave the world');
+      expect(disk.assignedColonists, 9000,
+          reason: 'workers stay on their tracks');
+    });
+
+    testWidgets('Unload lands colonists from the hold onto the world',
+        (tester) async {
+      final player = playerWith(
+        cargoUsed: 5,
+        cargo: const {'colonists': 5},
+      );
+      await pump(tester, player);
+
+      await tester.tap(find.text('Unload').at(4));
+      await tester.pumpAndSettle();
+
+      final after = seen.last;
+      expect(after.cargo['colonists'], isNull);
+      expect(after.cargoUsed, 0);
+      expect((await onDisk()).population, 10005);
+    });
+
+    testWidgets(
+        'assigned workers are not loadable, and the hold is a hard bound',
+        (tester) async {
+      // Every colonist is on a track: there is no reserve to put aboard.
+      planet.population = planet.assignedColonists;
+      await store.saveSectors([sector]);
+      await pump(tester, playerWith());
+      await tester.tap(find.text('Load').at(4));
+      await tester.pumpAndSettle();
+      expect(seen, isEmpty, reason: 'workers are not cargo');
+      expect((await onDisk()).population, 9000);
+
+      // Give the world a reserve back, but leave only 5 free hold slots.
+      planet.population = 10000;
+      await store.saveSectors([sector]);
+      await pump(
+        tester,
+        playerWith(cargoUsed: 95, cargo: const {'minerals': 95}),
+      );
+      await tester.tap(find.text('Load').at(4));
+      await tester.pumpAndSettle();
+
+      expect(seen.last.cargo['colonists'], 5);
+      expect(seen.last.cargoUsed, 100);
+      expect((await onDisk()).population, 9995);
+    });
+
+    testWidgets('Unload is bounded by the population cap', (tester) async {
+      planet.population = planet.colonistMax - 3;
+      await store.saveSectors([sector]);
+      await pump(
+        tester,
+        playerWith(cargoUsed: 5, cargo: const {'colonists': 5}),
+      );
+
+      await tester.tap(find.text('Unload').at(4));
+      await tester.pumpAndSettle();
+
+      final after = seen.last;
+      expect(after.cargo['colonists'], 2,
+          reason: 'only the 3 remaining slots can be filled');
+      expect(after.cargoUsed, 2);
+      expect((await onDisk()).population, planet.colonistMax);
+    });
+  });
 }

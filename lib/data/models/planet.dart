@@ -24,6 +24,42 @@ FactionClass? _parseFactionClass(String? name) {
   }
 }
 
+/// Runtime planet-economy rules shared by the simulation and the UI.
+///
+/// Single-player loads these from `GameSettings` through `GameShell`; a future
+/// multiplayer server would own the same values and push them to clients.
+/// One object means the tick, colony card, invasion valuation and Planet Guide
+/// cannot disagree about the production rate or the Citadel timetable.
+class PlanetEconomy {
+  PlanetEconomy._();
+
+  static const double minProductionMultiplier = 0.1;
+  static const double maxProductionMultiplier = 100.0;
+
+  static double _productionMultiplier = 1.0;
+  static bool _persistentWorldMode = false;
+
+  static double get productionMultiplier => _productionMultiplier;
+  static bool get persistentWorldMode => _persistentWorldMode;
+
+  static void apply({
+    required double productionMultiplier,
+    required bool persistentWorldMode,
+  }) {
+    if (productionMultiplier.isFinite && productionMultiplier > 0) {
+      _productionMultiplier = productionMultiplier
+          .clamp(minProductionMultiplier, maxProductionMultiplier)
+          .toDouble();
+    } else {
+      _productionMultiplier = 1.0;
+    }
+    _persistentWorldMode = persistentWorldMode;
+  }
+
+  static void resetForTest() =>
+      apply(productionMultiplier: 1.0, persistentWorldMode: false);
+}
+
 class Planet {
   /// Stable identity for this world, independent of its sector and its name.
   ///
@@ -236,6 +272,12 @@ class Planet {
   /// [productionTimer] countdown.
   int constructionTicksRemaining;
 
+  /// Ticks the current build started with (including any construction-time
+  /// scale applied at start). 0 when idle or on a legacy save. Persisted so
+  /// the progress bar and the "x / y ticks" readout stay honest for Fast
+  /// (0.5×) and Slow (2×) builds.
+  int constructionTicksTotal;
+
   /// Ticks since the last colony supply draw. Reset by [produce] every
   /// [supplyInterval] ticks.
   int supplyTimer;
@@ -365,6 +407,7 @@ class Planet {
     this.pendingDrones = 0,
     this.level = 1,
     this.constructionTicksRemaining = 0,
+    this.constructionTicksTotal = 0,
     this.supplyTimer = 0,
     this.constructionTarget = 0,
     this.requiredMinerals = 500,
@@ -512,6 +555,7 @@ class Planet {
     // Same reasoning for a build: a corpse with a running construction timer
     // would quietly finish an upgrade the tick then granted to a dead world.
     constructionTicksRemaining = 0;
+    constructionTicksTotal = 0;
     constructionTarget = 0;
   }
 
@@ -575,6 +619,7 @@ class Planet {
       'pendingDrones': pendingDrones,
       'level': level,
       'constructionTicksRemaining': constructionTicksRemaining,
+      'constructionTicksTotal': constructionTicksTotal,
       'supplyTimer': supplyTimer,
       'constructionTarget': constructionTarget,
       'requiredMinerals': requiredMinerals,
@@ -668,6 +713,7 @@ class Planet {
       level: json['level'] as int? ?? 1,
       constructionTicksRemaining:
           json['constructionTicksRemaining'] as int? ?? 0,
+      constructionTicksTotal: json['constructionTicksTotal'] as int? ?? 0,
       supplyTimer: json['supplyTimer'] as int? ?? 0,
       constructionTarget: json['constructionTarget'] as int? ?? 0,
       requiredMinerals: json['requiredMinerals'] as int? ?? 500,
@@ -764,6 +810,21 @@ class Planet {
     6: 220, // 6→7  110 min
   };
 
+  /// Persistent-world Citadel timetable, in ticks at 30s/tick.
+  ///
+  /// Matches stock TW2002's Class M Citadel schedule of 4/4/5/10/5/15 days
+  /// (43 days total). Selected when [PlanetEconomy.persistentWorldMode] is on;
+  /// local construction-speed presets are ignored in that mode so a client
+  /// cannot shorten a shared universe's builds.
+  static const Map<int, int> persistentLevelConstructionTicks = {
+    1: 4 * PlanetClock.ticksPerDay,
+    2: 4 * PlanetClock.ticksPerDay,
+    3: 5 * PlanetClock.ticksPerDay,
+    4: 10 * PlanetClock.ticksPerDay,
+    5: 5 * PlanetClock.ticksPerDay,
+    6: 15 * PlanetClock.ticksPerDay,
+  };
+
   /// Defence level conferred by reaching each tier.
   ///
   /// This is what a Citadel is *for*. Previously defence was set once at
@@ -853,6 +914,15 @@ class Planet {
   ///
   /// One getter, so the next tier is one edit here rather than four.
   static int get maxLevel => levelTitles.length;
+
+  /// Every Citadel transition, from 1→2 to 6→7, in order.
+  ///
+  /// One place for the settings screen, the guide and tests to iterate, so
+  /// adding a tier cannot leave the top transition out of one list.
+  static List<({int from, int to})> get levelTransitions => [
+        for (var level = 1; level < maxLevel; level++)
+          (from: level, to: level + 1),
+      ];
 
   /// The tier name for [level], or a marker rather than a range error.
   static String titleFor(int level) =>
@@ -1081,7 +1151,8 @@ class Planet {
     // already the peak, so a colony with 2.0 efficiency produced twice the
     // maximum the cap exists to enforce. Two rules that contradict is exactly
     // what the cap was introduced to stop.
-    final scaled = (base * yieldScale).round();
+    final scaled =
+        (base * yieldScale * PlanetEconomy.productionMultiplier).round();
     final ceiling = maxDailyOutputFor(track);
     return scaled > ceiling ? ceiling : scaled;
   }
@@ -1094,11 +1165,9 @@ class Planet {
 
   /// This world's production and lore class.
   ///
-  /// Resolved through [PlanetClassTuning], so a value edited in Settings wins
-  /// over the shipped default. The *rule* never comes from there — only the
-  /// numbers do — which is why editing a ratio cannot produce a world whose
-  /// behaviour no longer matches the guide.
-  PlanetClassSpec get classSpec => PlanetClassTuning.specFor(planetType);
+  /// Resolved from the shipped class table (or a neutral spec for an unknown
+  /// type), so the rule and the numbers come from one place.
+  PlanetClassSpec get classSpec => classSpecFor(planetType);
 
   /// The **raw triangle** for one track: peak at half the maximum, falling to
   /// zero at the maximum, before this colony's own yield is applied.
@@ -1293,12 +1362,16 @@ class Planet {
 
   /// The most of a track this world can produce in a day, at its optimum.
   ///
-  /// This is the **class** ceiling: the published TradeWars figure for the
-  /// type. It is not what this colony produces — see
-  /// [achievableMaxPerDayFor] for that, which is the number a player should
-  /// ever be shown.
-  int maxDailyOutputFor(String track) =>
-      classSpec.productFor(track).maxOutputPerDay;
+  /// This is the **class** ceiling — the published TradeWars figure for the
+  /// type, scaled by the universe's production multiplier. At the default
+  /// multiplier of 1.0 it is the published figure exactly. It is not what this
+  /// colony produces — see [achievableMaxPerDayFor] for that, which is the
+  /// number a player should ever be shown.
+  int maxDailyOutputFor(String track) {
+    final raw = classSpec.productFor(track).maxOutputPerDay;
+    if (raw <= 0) return 0;
+    return (raw * PlanetEconomy.productionMultiplier).round();
+  }
 
   /// The most per day **this colony** can produce on [track], which is what
   /// the screen must label "max".
@@ -1988,8 +2061,16 @@ class Planet {
   bool get isUnderConstruction => constructionTicksRemaining > 0;
 
   /// Ticks the current build started with, for a progress bar. 0 when idle.
-  int get constructionTotalTicks =>
-      isUnderConstruction ? constructionLengthFor(level) : 0;
+  ///
+  /// Uses the persisted start total (which includes any Fast/Slow time scale)
+  /// and falls back to the level's unscaled length for a legacy save that was
+  /// already under construction before the field existed.
+  int get constructionTotalTicks {
+    if (!isUnderConstruction) return 0;
+    return constructionTicksTotal > 0
+        ? constructionTicksTotal
+        : constructionLengthFor(level);
+  }
 
   /// 0.0 to 1.0 through the current build.
   double get constructionProgress {
@@ -2006,6 +2087,11 @@ class Planet {
   /// retroactively shorten it, and the tick loop stays free of any dependency on
   /// settings.
   static int constructionLengthFor(int from, {double timeScale = 1.0}) {
+    if (PlanetEconomy.persistentWorldMode) {
+      // Persistent multiplayer pace: the server-owned timetable, ignoring any
+      // local single-player speed preference.
+      return persistentLevelConstructionTicks[from] ?? 0;
+    }
     final base = levelConstructionTicks[from];
     if (base == null) return 0;
     // A scale of 0 is the "I would rather not wait" preference and means instant.
@@ -2035,8 +2121,9 @@ class Planet {
     storedOrganics -= cost.requiredOrganics;
     storedIndustrial -= cost.requiredIndustrial;
     constructionTarget = level + 1;
-    constructionTicksRemaining =
-        constructionLengthFor(level, timeScale: timeScale);
+    final total = constructionLengthFor(level, timeScale: timeScale);
+    constructionTicksRemaining = total;
+    constructionTicksTotal = total;
     return true;
   }
 
@@ -2054,6 +2141,7 @@ class Planet {
     level = constructionTarget;
     constructionTarget = 0;
     constructionTicksRemaining = 0;
+    constructionTicksTotal = 0;
     _applyLevelGrants();
   }
 
@@ -2081,6 +2169,29 @@ class Planet {
     }
   }
 
+  /// Credits charged per missing shield or armour point on a citadel repair.
+  static const int repairCreditsPerPoint = 10;
+
+  /// Missing shield plus armour points, never negative.
+  int get missingDefensePoints =>
+      math.max(0, (maxShield - shield).ceil()) +
+      math.max(0, (maxHull - hull).ceil());
+
+  /// True when the citadel has taken structural damage and can be repaired.
+  bool get needsDefenseRepair => missingDefensePoints > 0;
+
+  /// Credits to restore shields and armour to their current maxima.
+  int get defenseRepairCost => missingDefensePoints * repairCreditsPerPoint;
+
+  /// Restores shields and armour to their maxima. Returns whether anything
+  /// changed; the caller owns the credit charge and the write.
+  bool repairDefenses() {
+    if (!needsDefenseRepair) return false;
+    shield = maxShield;
+    hull = maxHull;
+    return true;
+  }
+
   /// Instant level-up. Kept as a distinct path so the cost table and the grant
   /// table have exactly one implementation: a timed build is this, plus a wait.
   bool levelUp() {
@@ -2092,6 +2203,7 @@ class Planet {
     level++;
     constructionTarget = 0;
     constructionTicksRemaining = 0;
+    constructionTicksTotal = 0;
     _applyLevelGrants();
     return true;
   }

@@ -195,12 +195,26 @@ void main() {
       // capability, and everything above it grants numbers and nothing else.
       final actuallyBuilt = <int>[
         for (var level = 1; level <= Planet.levelTitles.length; level++)
-          if (citadelTierAbilities[level]!.implemented) level,
+          if (citadelTierAbilities[level]!.status ==
+              CitadelAbilityStatus.implemented)
+            level,
       ];
-      expect(actuallyBuilt, [1],
+      expect(actuallyBuilt, [1, 2],
           reason: 'a tier may only be listed as built once its ability does '
               'something. If you have just built one, add it here in the same '
               'commit -- this assertion is the record that it was deliberate');
+      final partiallyBuilt = <int>[
+        for (var level = 1; level <= Planet.levelTitles.length; level++)
+          if (citadelTierAbilities[level]!.status ==
+              CitadelAbilityStatus.partial)
+            level,
+      ];
+      expect(partiallyBuilt, [4, 6],
+          reason: 'Quasar Cannon firepower and planetary shields are live in '
+              'invasion, but their full TW2002 behaviour is not built yet');
+      expect(text, isNot(contains('Only the first is built')),
+          reason:
+              'the guide must not claim every ability but level 1 is unbuilt');
 
       for (var level = 1; level <= Planet.levelTitles.length; level++) {
         final ability = citadelTierAbilities[level]!;
@@ -210,12 +224,9 @@ void main() {
             .split('\n')
             .firstWhere((l) => l.contains(ability.name), orElse: () => '');
         expect(line, isNotEmpty, reason: '${ability.name} is not on any line');
-        expect(
-            line.contains(
-                ability.implemented ? '(in game)' : '(not yet built)'),
-            isTrue,
+        expect(line.contains(ability.status.label), isTrue,
             reason: 'tier $level (${ability.name}) is marked '
-                "implemented=${ability.implemented} but the guide line says"
+                "status=${ability.status.name} but the guide line says"
                 'otherwise: "$line"');
       }
     });

@@ -39,7 +39,7 @@ void main() {
       )..assignGarrison(garrison);
 
   Future<void> pumpCard(WidgetTester tester, Planet planet,
-      {ValueChanged<int>? onChange}) async {
+      {ValueChanged<int>? onChange, VoidCallback? onRepair}) async {
     tester.view.physicalSize = const Size(1400, 1200);
     tester.view.devicePixelRatio = 1.0;
     addTearDown(tester.view.reset);
@@ -50,6 +50,7 @@ void main() {
           planet: planet,
           cs: ThemeData.dark(useMaterial3: true).colorScheme,
           onGarrisonChange: onChange,
+          onRepair: onRepair,
         ),
       ),
     ));
@@ -84,12 +85,30 @@ void main() {
         reason: 'and the row is still there, rather than having vanished');
   });
 
+  testWidgets('stored but ungarrisoned drones are called out as non-defenders',
+      (tester) async {
+    await pumpCard(tester, world(level: 1, stored: 27));
+    expect(find.textContaining('27 stored drones will not defend'),
+        findsOneWidget);
+
+    final asked = <int>[];
+    await pumpCard(tester, world(level: 2, stored: 1000), onChange: asked.add);
+    expect(
+        find.textContaining(
+            '1.0K stored drones are not garrisoned and will not defend.'),
+        findsOneWidget);
+    await tester.tap(find.textContaining('Garrison all'));
+    await tester.pump();
+    expect(asked, [1000],
+        reason: 'the shortcut asks the screen to garrison the whole stock');
+  });
+
   testWidgets('an ungarrisoned tier-2 world shows zero, not a missing row',
       (tester) async {
     await pumpCard(tester, world());
     expect(find.text('Garrison'), findsOneWidget);
     expect(find.text('0'), findsOneWidget);
-    expect(find.textContaining('Combat Computer'), findsNothing,
+    expect(find.text('Needs Citadel tier 2 (Combat Computer)'), findsNothing,
         reason: 'the tier IS unlocked here; showing the unlock hint would be '
             'wrong in the other direction');
   });
@@ -264,6 +283,104 @@ void main() {
           stored.availableDrones, stored.storedDrones - stored.garrisonDrones);
       expect(tester.takeException(), isNull);
     });
+  });
+
+  testWidgets(
+      'a damaged citadel offers Repair with its cost, and only when damaged',
+      (tester) async {
+    final damaged = world()
+      ..maxShield = 5000
+      ..shield = 2000
+      ..maxHull = 40000
+      ..hull = 10000;
+    var repairs = 0;
+    await pumpCard(tester, damaged, onRepair: () => repairs++);
+
+    final expectedCost = damaged.defenseRepairCost;
+    expect(expectedCost, greaterThan(0));
+    final button = find.textContaining('Repair citadel');
+    expect(button, findsOneWidget);
+    await tester.tap(button);
+    await tester.pump();
+    expect(repairs, 1);
+
+    // A healthy world has nothing to repair, so no control is offered.
+    final healthy = world()
+      ..maxShield = 5000
+      ..shield = 5000
+      ..maxHull = 40000
+      ..hull = 40000;
+    await pumpCard(tester, healthy, onRepair: () => repairs++);
+    expect(find.textContaining('Repair citadel'), findsNothing);
+
+    // A read-only caller (no handler) hides the control too.
+    await pumpCard(tester, damaged);
+    expect(find.textContaining('Repair citadel'), findsNothing);
+  });
+
+  testWidgets('the real screen repairs a damaged citadel and persists it',
+      (tester) async {
+    final planet = world(level: 3)
+      ..maxShield = 5000
+      ..shield = 2000
+      ..maxHull = 40000
+      ..hull = 10000;
+    final store = FaithfulUniverse([
+      Sector(
+          id: 7,
+          name: 'Kronos Reach',
+          x: 0,
+          y: 0,
+          warpRoutes: const [],
+          planets: [planet])
+    ]);
+    UniverseStorage.instanceForTest = store;
+    addTearDown(() => UniverseStorage.instanceForTest = null);
+    addTearDown(ActionLogProvider.global.clear);
+
+    var live = Player(
+      name: 'Tester',
+      currentSectorId: 7,
+      hull: 1000,
+      maxHull: 1000,
+      shields: 500,
+      maxShields: 500,
+      cargoUsed: 0,
+      maxCargo: 1000,
+      cargoSize: 1000,
+      credits: 500000,
+      researchPoints: 0,
+      faction: FactionClass.trader,
+    );
+
+    tester.view.physicalSize = const Size(1400, 3200);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.reset);
+
+    await tester.pumpWidget(MaterialApp(
+      theme: ThemeData.dark(useMaterial3: true),
+      home: PlanetScreen(
+        key: UniqueKey(),
+        player: live,
+        onPlayerUpdate: (p) => live = p,
+      ),
+    ));
+    for (var i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+
+    final repair = find.textContaining('Repair citadel');
+    expect(repair, findsOneWidget, reason: 'the owner sees the repair control');
+    await tester.tap(repair);
+    for (var i = 0; i < 6; i++) {
+      await tester.pump(const Duration(milliseconds: 60));
+    }
+
+    final stored = store.snapshot().firstWhere((s) => s.id == 7).planets.single;
+    expect(stored.shield, 5000);
+    expect(stored.hull, 40000);
+    expect(live.credits, 500000 - 330000);
+    expect(tester.takeException(), isNull);
   });
 
   testWidgets('the stock row still reports the total', (tester) async {

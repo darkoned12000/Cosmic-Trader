@@ -116,7 +116,7 @@ class _NpcTradeDialogState extends State<NpcTradeDialog> {
     final bothCommodities = <String>{
       ...widget.npc.cargo.keys,
       ...widget.player.cargo.keys,
-    };
+    }.where(CommodityRegistry.names.contains).toSet();
 
     return AlertDialog(
       title: Row(

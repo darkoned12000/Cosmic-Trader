@@ -154,6 +154,33 @@ void main() {
     expect(outposts, 2);
   });
 
+  test('every generated planet has a unique name in its sector and galaxy', () {
+    final gen = UniverseGenerator(GameSettings.defaults().copyWith(
+      totalSectors: 80,
+      fedSpaceEnd: 5,
+      seed: 31415,
+      rawSeed: '31415',
+    ));
+    final sectors = gen.generate();
+
+    final galaxyNames = <String>{};
+    var worlds = 0;
+    for (final sector in sectors) {
+      final sectorNames = <String>{};
+      for (final planet in sector.planets) {
+        if (planet.isDestroyed) continue;
+        worlds++;
+        expect(sectorNames.add(planet.name), isTrue,
+            reason: 'duplicate planet name "${planet.name}" in sector '
+                '${sector.id}');
+        expect(galaxyNames.add(planet.name), isTrue,
+            reason: 'duplicate planet name "${planet.name}" across the galaxy');
+      }
+    }
+    expect(worlds, greaterThan(1),
+        reason: 'precondition: the fixture generated worlds to check');
+  });
+
   test('fresh NPCs survive ten ticks with non-negative credits', () {
     final gen = UniverseGenerator(_settings(seed: 99));
     final sectors = gen.generate();

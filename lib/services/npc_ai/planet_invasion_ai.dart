@@ -199,6 +199,7 @@ class PlanetInvasionAi {
     NpcShip npc, {
     required List<Sector> sectors,
     int maxTravelDistance = 12,
+    int safeZoneEnd = 0,
   }) {
     if (npc.drones < minimumAssaultDrones) return null;
 
@@ -212,6 +213,7 @@ class PlanetInvasionAi {
     var bestDistance = 1 << 30;
 
     for (final sector in sectors) {
+      if (sector.id <= safeZoneEnd) continue;
       final distance = PathfindingService.distanceInTree(tree, sector.id);
       if (distance == null) continue;
       if (distance > maxTravelDistance) continue;
@@ -240,28 +242,24 @@ class PlanetInvasionAi {
 
   /// Whether any world is worth taking, for the goal-weight gate.
   ///
-  /// **Cheaper than [findTarget], and it must be — this runs for every pilot on
-  /// every goal selection.** The viable check asks "is there a reason to consider
-  /// this goal at all"; instantiation asks "which one". A pilot whose answer to
-  /// the first is yes and to the second is null must not have burned a full
-  /// scan on the chance.
-  ///
-  /// The cheap filter is **adjacency**: it checks the pilot's own sector and its
-  /// immediate neighbours, which is where a pilot that could take something would
-  /// look first. That is a heuristic, and it is recorded as one — it can report
-  /// true when [findTarget] then returns null, which costs one wasted selection
-  /// and no more. It cannot report false for a target [findTarget] would accept,
-  /// because every sector it checks is reachable by definition.
+  /// Same reach rule as [findTarget]: one BFS from the pilot, then a flat
+  /// filter within [maxTravelDistance]. The earlier adjacency-only check could
+  /// report false for a world two hops away that [findTarget] would accept,
+  /// which meant a pilot only ever invaded from a sector it was already
+  /// standing beside.
   static bool hasTarget(
     NpcShip npc, {
     required List<Sector> sectors,
+    int maxTravelDistance = 12,
+    int safeZoneEnd = 0,
   }) {
     if (npc.drones < minimumAssaultDrones) return false;
+    final tree = PathfindingService.bfsParents(sectors, npc.currentSectorId);
     final worlds = allWorlds(sectors);
     for (final sector in sectors) {
-      final adjacent = sector.id == npc.currentSectorId ||
-          sector.warpRoutes.contains(npc.currentSectorId);
-      if (!adjacent) continue;
+      if (sector.id <= safeZoneEnd) continue;
+      final distance = PathfindingService.distanceInTree(tree, sector.id);
+      if (distance == null || distance > maxTravelDistance) continue;
       for (final planet in sector.planets) {
         if (!isWorthTaking(
           planet,

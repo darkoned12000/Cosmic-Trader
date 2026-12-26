@@ -22,6 +22,8 @@ import 'package:cosmic_trader/services/repopulation_service.dart';
 import 'package:cosmic_trader/services/sector_screen_deployment.dart';
 import 'package:cosmic_trader/services/planet_production_service.dart';
 import 'package:cosmic_trader/services/npc_colony_service.dart';
+import 'package:cosmic_trader/services/npc_expansion_service.dart';
+import 'package:cosmic_trader/services/npc_fleet_service.dart';
 import 'package:cosmic_trader/services/planet_trade_service.dart';
 import 'package:cosmic_trader/data/models/trade_job.dart';
 import 'package:cosmic_trader/services/world_forging.dart';
@@ -404,6 +406,23 @@ class GameTickService {
       // it holds a start-of-pass snapshot — so every effect here lands on a
       // `Planet`, which the tick owns through the shared universe graph. Money
       // accrues on the *world* and is banked there; see `NpcColonyService`.
+      // NPC expansion: a faction ship co-located with an unclaimed world can
+      // plant a colony there, up to the shared colony cap. Runs before
+      // `tick_npc_colonies` so a newly claimed world is seeded and staffed in
+      // the same pass.
+      DevProfiler.instance.trace('tick_npc_expansion', () {
+        final expansion = NpcExpansionService.process(
+          sectors,
+          npcs,
+          tick: GameClock.tick,
+          excludedFaction: reputationFaction,
+        );
+        if (!expansion.isQuiet) {
+          log.system(
+              'NPC expansion: ${expansion.claimed.length} world(s) claimed');
+        }
+      });
+
       DevProfiler.instance.trace('tick_npc_colonies', () {
         final report = NpcColonyService.process(
           sectors,
@@ -445,6 +464,24 @@ class GameTickService {
         // No explicit save needed for a finished upgrade: this same pass ends
         // with a whole-universe write, so a level granted here is durable on
         // exactly the same footing as a tick of production.
+      });
+
+      // NPC fleet arming: ships co-located with their faction's worlds load
+      // available drones up to hull capacity. After colony production so this
+      // tick's new drones can be loaded, and before the screen pass so screens
+      // can draw on the loaded fleet.
+      DevProfiler.instance.trace('tick_npc_fleets', () {
+        final fleet = NpcFleetService.armShips(
+          sectors,
+          npcs,
+          excludedFaction: reputationFaction,
+        );
+        if (!fleet.isQuiet) {
+          log.system(
+            'NPC fleets loaded ${compact(fleet.dronesLoaded)} drone(s) '
+            'onto ${fleet.shipsArmed} ship(s)',
+          );
+        }
       });
 
       // Trade jobs: a world's buy and sell orders, stepped one run at a time.

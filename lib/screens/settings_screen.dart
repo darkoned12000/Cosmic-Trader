@@ -118,6 +118,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
   int _resolutionHeight = 720;
   double _animationSpeed = 0.5;
   double _constructionTimeScale = 1.0;
+  double _planetProductionMultiplier = 1.0;
+  bool _persistentWorldMode = false;
   String _fontFamily = '';
   double _fontSize = 14;
   double _uiScale = 1.0;
@@ -191,6 +193,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
     _resolutionHeight = s.resolutionHeight;
     _animationSpeed = s.tacticalDisplaySpeed;
     _constructionTimeScale = s.constructionTimeScale;
+    _planetProductionMultiplier = s.planetProductionMultiplier;
+    _persistentWorldMode = s.persistentWorldMode;
     _fontFamily = s.fontFamily;
     _fontSize = s.fontSize;
     _uiScale = s.uiScale;
@@ -286,6 +290,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       initDrones: int.tryParse(_initDronesController.text) ?? 100,
       tacticalDisplaySpeed: _animationSpeed,
       constructionTimeScale: _constructionTimeScale,
+      planetProductionMultiplier: _planetProductionMultiplier,
+      persistentWorldMode: _persistentWorldMode,
       fullscreen: _fullscreen,
       windowScale: 0.75,
       resolutionWidth: _resolutionWidth,
@@ -827,6 +833,14 @@ class _SettingsScreenState extends State<SettingsScreen> {
     (value: 2.0, label: 'Slow (double)'),
   ];
 
+  /// World production multiplier presets. 1.0 is the stock TW2002 table.
+  static const List<({double value, String label})> _productionPresets = [
+    (value: 1.0, label: '1.0× Classic'),
+    (value: 2.0, label: '2.0× Fast'),
+    (value: 3.0, label: '3.0× Rich'),
+    (value: 4.0, label: '4.0× Abundant'),
+  ];
+
   /// Construction-speed preference, with the resulting per-tier times shown.
   ///
   /// The tier times are **displayed** rather than hidden behind the chips,
@@ -865,13 +879,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           label: Text(opt.label),
                           selected: (_constructionTimeScale - opt.value).abs() <
                               0.001,
-                          onSelected: (_) => setState(
-                              () => _constructionTimeScale = opt.value),
+                          onSelected: _persistentWorldMode
+                              ? null
+                              : (_) {
+                                  setState(
+                                      () => _constructionTimeScale = opt.value);
+                                  widget.onSettingsChanged
+                                      ?.call(_buildSettings());
+                                },
                         ),
                     ],
                   ),
                   const SizedBox(height: 16),
-                  for (final l in [1, 2, 3, 4, 5])
+                  for (final step in Planet.levelTransitions)
                     Padding(
                       padding: const EdgeInsets.only(bottom: 6),
                       child: Row(
@@ -879,7 +899,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           SizedBox(
                             width: 132,
                             child: Text(
-                              '${Planet.levelTitles[l - 1]} → ${Planet.levelTitles[l]}',
+                              '${Planet.levelTitles[step.from - 1]} → '
+                              '${Planet.levelTitles[step.to - 1]}',
                               style: TextStyle(
                                 fontSize: 12,
                                 color: cs.onSurface.withValues(alpha: 0.8),
@@ -888,7 +909,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                           ),
                           Expanded(
                             child: Text(
-                              _constructionTimeFor(l),
+                              _constructionTimeFor(step.from),
                               textAlign: TextAlign.right,
                               style: TextStyle(
                                 fontSize: 12,
@@ -900,6 +921,58 @@ class _SettingsScreenState extends State<SettingsScreen> {
                         ],
                       ),
                     ),
+                  const SizedBox(height: 12),
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Persistent world timing (multiplayer)'),
+                    subtitle: Text(
+                      _persistentWorldMode
+                          ? 'Using the day-scale Citadel timetable; local '
+                              'construction speed presets are ignored.'
+                          : 'Single-player Citadel times. Turn on for a '
+                              'persistent/server-paced universe.',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    value: _persistentWorldMode,
+                    onChanged: (v) {
+                      setState(() => _persistentWorldMode = v);
+                      widget.onSettingsChanged?.call(_buildSettings());
+                    },
+                  ),
+                  const SizedBox(height: 12),
+                  Text('World production',
+                      style: theme.textTheme.titleSmall
+                          ?.copyWith(fontWeight: FontWeight.bold)),
+                  const SizedBox(height: 8),
+                  Wrap(
+                    spacing: 8,
+                    runSpacing: 8,
+                    children: [
+                      for (final opt in _productionPresets)
+                        ChoiceChip(
+                          label: Text(opt.label),
+                          selected:
+                              (_planetProductionMultiplier - opt.value).abs() <
+                                  0.001,
+                          onSelected: (_) {
+                            setState(
+                                () => _planetProductionMultiplier = opt.value);
+                            widget.onSettingsChanged?.call(_buildSettings());
+                          },
+                        ),
+                    ],
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Multiplies every planet\'s goods and drone output. 1.0× '
+                    'keeps the stock TW2002 figures; a future multiplayer '
+                    'server would own this value for the whole universe.',
+                    style: TextStyle(
+                      fontSize: 11,
+                      color: cs.onSurface.withValues(alpha: 0.65),
+                    ),
+                  ),
                   const SizedBox(height: 12),
                   Text(
                     'Builds advance one step per game tick, so they only move '
@@ -965,14 +1038,19 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   /// Time to build the step out of [fromLevel] at the current preference.
   String _constructionTimeFor(int fromLevel) {
-    final ticks = Planet.constructionLengthFor(fromLevel,
-        timeScale: _constructionTimeScale);
+    final ticks = _persistentWorldMode
+        ? (Planet.persistentLevelConstructionTicks[fromLevel] ?? 0)
+        : Planet.constructionLengthFor(fromLevel,
+            timeScale: _constructionTimeScale);
     if (ticks <= 1) return 'instant';
     const secondsPerTick = 30;
     final minutes = (ticks * secondsPerTick / 60).round();
     if (minutes < 1) return 'under a minute';
     if (minutes < 60) return '$minutes min';
     final hours = minutes / 60;
+    if (hours >= 24) {
+      return '${(hours / 24).toStringAsFixed(1)} days';
+    }
     return '${hours.toStringAsFixed(hours < 2 ? 1 : 0)} hr';
   }
 

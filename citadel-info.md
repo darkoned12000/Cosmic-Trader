@@ -206,7 +206,7 @@ This is the heart of what a colony *is*. Three workforce tracks:
 **Drones are derived, not staffed.** There is no drone track and no drone
 stepper; see §5.3.
 
-Per product: `colonistsPerUnit`, `maxColonists`, `storageCap`.
+Per product: `colonistsPerUnit`, `maxColonists`. (Storage caps live in `Planet.baseStorageByType`.)
 
 ### 5.1 The formula
 
@@ -230,7 +230,7 @@ producing less than it should, rather than just showing a smaller number.
 
 ### 5.2 Class tables
 
-`colonistsPerUnit / maxColonists / storageCap`, and `colonistsPerDrone`.
+`colonistsPerUnit / maxColonists`, and `colonistsPerDrone`; storage caps are per type in `Planet.baseStorageByType`.
 
 | Type | Class | Minerals | Organics | Industrial | Col/drone |
 |---|---|---|---|---|---|
@@ -300,7 +300,7 @@ printed beside it.
 Two-part rule, and both parts are load-bearing:
 
 - **Working store** = `max(typeStorageCap, outputPerTick × 120)`. A store always
-  holds **120 ticks — one game day — of its own output**. This is what makes "no
+  holds **120 ticks — one game hour, not a day — of its own output**. This is what makes "no
   waste" structural rather than a matter of picking good numbers: a fixed
   per-type cap cannot serve both a colony of a hundred and one of two million,
   because the latter out-produced any fixed cap within seconds. A small colony
@@ -662,7 +662,7 @@ number could not serve the case, and the failure it fixed has already happened.
 1. **The half-maximum production optimum is computed, not a field.** It cannot
    become a stored or tunable value, or a customised world can break production
    entirely.
-2. **The storage floor (one game day of output) is derived, not tuned.** A flat
+2. **The storage floor (one game hour / 120 ticks of output) is derived, not tuned.** A flat
    per-type cap cannot serve a colony of a hundred and one of two million.
 3. **The population cap is level-scaled, not flat.** A flat cap and a rising colonist
    gate were mutually unsatisfiable — seven of ten types could never reach Citadel.
@@ -1828,7 +1828,7 @@ are testable without the tick. `NpcColonyService` is deliberately deterministic
 `assignGarrison` was instant and free, so a pilot facing an invasion could
 re-strip the garrison the moment it saw the attacker, hold nothing, and lose
 nothing. `commitGarrison(count, tick)` now sets the garrison and locks it for
-`Planet.garrisonCommitTicks` (120 ticks, two hours of play).
+`Planet.garrisonCommitTicks` (120 ticks, one hour of play at 30s/tick).
 
 **Why a cooldown and not a credit cost.** A cost needs an NPC economy to price
 against and makes the garrison a *purchase* rather than a posting. A cooldown

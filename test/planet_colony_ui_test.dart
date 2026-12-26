@@ -478,9 +478,10 @@ void main() {
       // light. Two 'none' values, one per row that starts from nothing.
       expect(find.text('none'), findsNWidgets(2));
       expect(find.text('light'), findsOneWidget);
-      expect(find.byIcon(Icons.arrow_right_alt_rounded), findsNWidgets(5),
-          reason: 'one arrow per delta row, and a row without a "before" would '
-              'not need one');
+      expect(find.byIcon(Icons.arrow_right_alt_rounded), findsNWidgets(6),
+          reason: 'one arrow per delta row (Development, Defence, Armour, '
+              'Shields, Storage, Tier system), and a row without a "before" '
+              'would not need one');
     });
 
     testWidgets('puts the new population cap beside the gate it must clear',

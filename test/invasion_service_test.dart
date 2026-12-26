@@ -77,12 +77,34 @@ void main() {
       );
 
       expect(plan.repelled, isTrue);
+      expect(plan.shipDestroyed, isTrue);
       expect(plan.garrisonFought, isFalse);
       expect(plan.worldDronesLost, 0,
           reason: 'a defender whose guns win spends no drones at all');
+      expect(plan.attackerDronesLost, 99999,
+          reason: 'the committed drones are lost with the destroyed ship');
+      expect(plan.attackerDronesRemaining, 0);
       expect(plan.attackerShieldsDamage, 500,
           reason: 'shields absorb before the hull');
       expect(plan.attackerHullDamage, 3500);
+    });
+
+    test('a citadel with no garrison still fires one opening volley', () {
+      final emptyCitadel = WorldDefenseStats(
+        defenseLevel: 2,
+        shields: 2000,
+        maxShields: 2000,
+        hull: 10000,
+        maxHull: 10000,
+        firepower: 100,
+        specialAbility: PortSpecialAbility.none,
+      );
+      final plan = raid(world: emptyCitadel, garrison: 0);
+      expect(plan.worldVolleys, 1);
+      expect(plan.attackerShieldsDamage, 100);
+      expect(plan.attackerHullDamage, 0);
+      expect(plan.attackerDronesLost, 0,
+          reason: 'no garrison means nothing for drones to fight');
     });
 
     test('shields absorb before the hull, and a survivor carries the damage',
@@ -162,9 +184,11 @@ void main() {
           reason: 'precondition: an even garrison holds, because it defends');
 
       expect(fresh.repelled, isTrue);
-      expect(depleted.breached, isTrue,
-          reason: 'this is the prize for winning the grind -- an entry with no '
-              'garrison left to meet it');
+      expect(depleted.structureHeld, isTrue,
+          reason: 'the garrison is gone but the citadel still absorbs '
+              'the survivors');
+      expect(depleted.worldShieldsDamage, greaterThan(0));
+      expect(depleted.worldHullDamage, greaterThan(0));
       expect(fresh.worldDronesLost, greaterThan(0),
           reason: 'a repelled raid still costs the defender drones');
       expect(fresh.attackerDronesLost, greaterThan(0),
@@ -174,16 +198,26 @@ void main() {
 
     test('repeated raids deplete a garrison, and both sides bleed', () {
       var garrison = 40000;
+      var world = durableWorld;
       var attackerLost = 0;
       var raids = 0;
       var breached = false;
 
       while (!breached && raids < 100) {
         final plan =
-            raid(world: durableWorld, garrison: garrison, attackerDrones: 3000);
+            raid(world: world, garrison: garrison, attackerDrones: 3000);
         garrison = plan.worldDronesRemaining;
         attackerLost += plan.attackerDronesLost;
         breached = plan.breached;
+        world = WorldDefenseStats(
+          defenseLevel: world.defenseLevel,
+          shields: plan.worldShieldsRemaining,
+          maxShields: world.maxShields,
+          hull: plan.worldHullRemaining,
+          maxHull: world.maxHull,
+          firepower: world.firepower,
+          specialAbility: world.specialAbility,
+        );
         raids++;
       }
 
@@ -195,6 +229,88 @@ void main() {
       expect(attackerLost, greaterThan(3000),
           reason:
               'the ratchet is symmetric -- the invader pays drones per raid');
+    });
+  });
+
+  group('the citadel is the last layer', () {
+    test('surviving drones spend shields before armour', () {
+      final world = WorldDefenseStats(
+        defenseLevel: 2,
+        shields: 5000,
+        maxShields: 5000,
+        hull: 10000,
+        maxHull: 10000,
+        firepower: 1,
+        specialAbility: PortSpecialAbility.none,
+      );
+      // 1,000 surviving drones deal 10,000 structural damage.
+      final plan = raid(world: world, garrison: 0, attackerDrones: 1000);
+      expect(plan.worldShieldsDamage, 5000);
+      expect(plan.worldShieldsRemaining, 0);
+      expect(plan.worldHullDamage, 5000);
+      expect(plan.worldHullRemaining, 5000);
+      expect(plan.structureHeld, isTrue,
+          reason: 'the armour still has hit points left');
+      expect(plan.breached, isFalse);
+    });
+
+    test('a higher citadel resists more than a lower one', () {
+      final outpost = WorldDefenseStats(
+        defenseLevel: 0,
+        shields: 0,
+        maxShields: 0,
+        hull: 1000,
+        maxHull: 1000,
+        firepower: 0,
+        specialAbility: PortSpecialAbility.none,
+      );
+      final zenith = WorldDefenseStats(
+        defenseLevel: 4,
+        shields: 34000,
+        maxShields: 34000,
+        hull: 120000,
+        maxHull: 120000,
+        firepower: 0,
+        specialAbility: PortSpecialAbility.none,
+      );
+      final small = raid(world: outpost, garrison: 0, attackerDrones: 6000);
+      final large = raid(world: zenith, garrison: 0, attackerDrones: 6000);
+      expect(small.breached, isTrue);
+      expect(large.structureHeld, isTrue,
+          reason: '60,000 damage is not enough for 154,000 structure');
+      expect(large.worldShieldsRemaining, 0);
+      expect(large.worldHullRemaining, 120000 - 26000);
+    });
+
+    test('enough surviving drones break the citadel too', () {
+      final zenith = WorldDefenseStats(
+        defenseLevel: 4,
+        shields: 34000,
+        maxShields: 34000,
+        hull: 120000,
+        maxHull: 120000,
+        firepower: 0,
+        specialAbility: PortSpecialAbility.none,
+      );
+      final plan = raid(world: zenith, garrison: 0, attackerDrones: 16000);
+      expect(plan.breached, isTrue);
+      expect(plan.worldShieldsRemaining, 0);
+      expect(plan.worldHullRemaining, 0);
+      expect(plan.worldShieldsDamage, 34000);
+      expect(plan.worldHullDamage, 120000);
+    });
+
+    test('a raid that loses to the garrison does not touch the citadel', () {
+      final plan = raid(
+        world: durableWorld,
+        garrison: 40000,
+        attackerDrones: 3000,
+      );
+      expect(plan.repelled, isTrue);
+      expect(plan.worldShieldsDamage, 0);
+      expect(plan.worldHullDamage, 0);
+      expect(plan.worldShieldsRemaining, durableWorld.shields);
+      expect(plan.worldHullRemaining, durableWorld.hull);
     });
   });
 }

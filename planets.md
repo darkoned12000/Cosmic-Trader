@@ -92,9 +92,7 @@ magnitude. Corrected below, with the audit that produced it in the next section.
   `citadel-info.md` Part IX for that correction and the audit behind it. The
   design for the missing half is Part X.) (The Atomic Detonator, below, is a
   second path to `destroy()` and predates it.)
-- **Colonists as physical cargo**: not started. They are priced and fuelled like
-  a shipment but are still an abstract count with no cargo-hold constraint. This
-  is now step 3 of the Economy Redesign and is no longer deferred.
+- **Colonists as physical cargo**: implemented. `Load` moves reserve colonists from an owned world into `player.cargo['colonists']` (bounded by reserve and free `maxCargo`, counted in `cargoUsed`) and `Unload` lands them onto an owned world (bounded by `colonistMax - population - colonistsInTransit`). The abstract homeworld `Recruit` shipment remains beside it.
 - **Scanner-module auto-scan**: not started, and **there is no module to wire.**
   This said "the module exists in `hardware_data.dart` and is unwired"; it does
   not exist. The eight modules are Warp Core Booster, Targeting Computer, Cargo
@@ -1588,7 +1586,7 @@ but not as described; **NOT BUILT** = designed only.
    only progresses while the game is running, and the speed is a preference in
    Settings -> Planet Construction. See *Build time* for why this is not a
    wall-clock deadline.
-10. **NOT BUILT — Invasion.** Log line only.
+10. **DONE — Invasion.** Player and NPC invasions resolve through `InvasionService` (garrison waves, Citadel fire, shield-then-armour structure damage, `repelled` / `structureHeld` / `breached` outcomes), with an animated preview/result dialog, drone commitment slider, Citadel repair, and NPC `invadePlanet` goals.
 
 ## Inspiration (Research Summary)
 
@@ -1598,7 +1596,7 @@ Classic BBS-era planet system core mechanics:
 |----------|--------|----------------|
 | Planet creation | Genesis Torpedo, random type, up to 3-5 per sector; Atomic Detonator to retry | **Done.** Random gen at universe creation; Genesis Torpedo + Atomic Detonator shipped, with a **game-day** collision roll for over-stacking |
 | Planet types | 7 types (M/K/O/L/C/H/U) with different production multipliers | **6 of the 7 sourced classes implemented** + 4 derived = **10 types**. Class U is deliberately absent: its ratios are N-A on every product, so the world it described produced nothing at all (Economy Redesign). **Harsh types produce zero organics** rather than a small amount |
-| Colonists | Brought from Terra (sector 1) in cargo holds | Per-faction from the faction's own homeworld, priced by distance, plus a per-shipment energy cost; **the physical cargo-hold half is still not built** |
+| Colonists | Brought from Terra (sector 1) in cargo holds | Per-faction from the faction's own homeworld, priced by distance, plus a per-shipment energy cost; the physical cargo-hold route (`Load`/`Unload` on the colonists row) is implemented alongside it |
 | Production assignment | Assign colonists to Fuel Ore / Organics / Equipment tracks; per-type daily caps, past which nothing accumulates | **Done.** Minerals / Organics / Industrial tracks with steppers, plus per-type daily caps from the Production Triangle. Drones are *derived* from the three outputs, never staffed |
 | Citadel levels | 6 levels, each requires resources + colonists, takes real days (34-52) | 6 levels, each requires resources + colonists; a build takes 15-160 **game ticks** (~7.5 min to ~80 min of play) |
 | Defense | Fighter squadrons + Quasar Cannons per level (the classic term; this game calls them drones) | Shield/hull per level + special abilities (matching port defense model) |
@@ -1957,9 +1955,7 @@ fixed number cannot serve both a small colony and a very large one.** Derive it.
 
 ## Colonists & Production
 
-> **Status: implemented**, except colonist transport (phase D). The formulas below
-> are what `Planet.produce()` runs and what the screen displays — one
-> implementation, two readers.
+> **Status: implemented**, including the physical cargo-hold half of colonist transport (phase D). The formulas below are what `Planet.produce()` runs and what the screen displays — one implementation, two readers.
 
 ### Sourcing Colonists — per-faction, priced by distance, **and now produced**
 
@@ -2204,7 +2200,7 @@ Drones are not a classic product, so their store is derived from the mineral
 store rather than given a hand-picked row that could drift.
 
 Caps scale with Citadel level, and are floored at
-`Planet.minimumTicksOfOutput` (120 ticks, ~2 hours) of the colony's own output.
+`Planet.minimumTicksOfOutput` (120 ticks, 1 hour at 30s/tick) of the colony's own output.
 That floor is the important part: a fixed cap cannot serve both a colony of a
 hundred and a colony of two million, because the large one out-produced any
 fixed cap within a tick. Computing the floor means no colony can out-produce its
@@ -2583,12 +2579,14 @@ nearby port's live demand, it competes for the same finite pool every trader doe
 which gives distance a reason to matter and makes a port's `effectiveMaxDemand`
 the real ceiling on a colony's income.
 
-### 4. Colonist transport — MOSTLY DONE
+### 4. Colonist transport — DONE
 
 Distance-priced credits from the faction's own homeworld, plus a per-shipment
-energy cost, are shipped. What remains is the *physical* half: colonists as
-cargo units in ship holds, and a load/unload action at the homeworld, so cargo
-capacity becomes a constraint as well as a cost.
+energy cost, are shipped. The physical half is now built too: colonists are
+cargo units in ship holds (`player.cargo['colonists']`, counted in
+`cargoUsed`), with `Load` from a world's reserve and `Unload` onto a world up to
+its population cap. Cargo capacity is therefore a real constraint alongside the
+credit cost.
 
 ### 5. Genesis Torpedo — MEDIUM, and no longer "small"
 
@@ -2698,10 +2696,7 @@ grants (F) are what make the existing screen honest, and neither is large.
   *Backup claiming by AI not built.*
 
 ### NOT BUILT
-- **Phase D: Colonist Transport** — **partially done.** Distance-priced credits
-  plus per-shipment energy is shipped. Still to do: colonists as physical cargo in
-  ship holds, and a Terra-side load/unload action, so cargo capacity becomes a
-  constraint as well as a cost.
+- ~~**Phase D: Colonist Transport**~~ — **DONE.** Distance-priced credits plus per-shipment energy is shipped, and colonists can also be loaded/unloaded as physical cargo in ship holds.
 - ~~**Phase F: Planet Levels (grants)**~~ — **DONE.** Defence, armour and shield
   grants now come from per-tier tables on build completion (a level-6 Citadel no
   longer defends like an Outpost); the population cap scales with the tier so no

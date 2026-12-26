@@ -549,11 +549,19 @@ void main() {
       expect(seen.last.cargoUsed, lessThanOrEqualTo(100000));
     });
 
-    testWidgets('Max is absent on the colonists row', (tester) async {
-      // Colonists are bought, not hauled, and their ceiling is credits rather
-      // than cargo — offering Max there would promise a cap it cannot honour.
+    testWidgets('the colonists row offers Recruit alongside cargo controls',
+        (tester) async {
+      // Colonists can be bought (Recruit) or hauled in the hold like any other
+      // cargo. The fixture has 300 reserve colonists, so Load/Unload/Max are
+      // reachable too.
       await pump(tester, playerWith());
       expect(find.text('Recruit'), findsOneWidget);
+      expect(find.text('Load'), findsNWidgets(5),
+          reason: 'minerals, organics, industrial, drones and colonists');
+      expect(find.text('Unload'), findsNWidgets(5));
+      expect(find.text('Max'), findsOneWidget,
+          reason: 'the colonists row has reserve colonists to load; the other '
+              'rows have nothing in the hold yet');
     });
   });
 }

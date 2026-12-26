@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:cosmic_trader/data/models/planet.dart';
+import 'package:cosmic_trader/data/models/planet_classes.dart';
 import 'package:cosmic_trader/widgets/planet/planet_info_row.dart';
 import 'package:cosmic_trader/widgets/shared/stat_bar.dart';
 
@@ -96,9 +97,8 @@ Widget _garrisonRow(Planet planet, {required ValueChanged<int>? onChange}) {
 /// leaves 600 to take with you -- and the Transfers panel reads the available
 /// count, so it moves as soon as this does.
 ///
-/// Nothing attacks a world yet, so a garrison cannot fire. What it costs is real
-/// today, and that is the whole reason this is buildable before invasion combat
-/// exists rather than a control that does nothing.
+/// The garrison is what an invading player or NPC meets in waves, and its
+/// losses are permanent.
 String _garrisonTooltip(Planet planet) {
   final out = planet.activeGarrison;
   final free = planet.availableDrones;
@@ -108,8 +108,9 @@ String _garrisonTooltip(Planet planet) {
       'They are the same drones either way: a garrison is an allocation, not '
       'extra production, so every drone you leave behind is one fewer you can '
       'carry.\n\n'
-      'Nothing attacks a world yet, so a garrison cannot fire. What it costs you '
-      'is real now.';
+      'An invading faction meets the garrison in waves. The garrison is '
+      'permanently lost in an invasion, and drones cannot be re-stripped '
+      'immediately after a change.';
 }
 
 /// The Defense card: level, drones, garrison, shield and armour.
@@ -130,6 +131,7 @@ class PlanetDefenseCard extends StatelessWidget {
     required this.planet,
     required this.cs,
     this.onGarrisonChange,
+    this.onRepair,
   });
 
   /// Requests a new garrison size. The **screen** applies it and persists.
@@ -138,6 +140,11 @@ class PlanetDefenseCard extends StatelessWidget {
   /// The model clamps either way: a control that trusted its caller not to ask for
   /// more drones than exist would be one edit away from a negative hold.
   final ValueChanged<int>? onGarrisonChange;
+
+  /// Requests a citadel repair. The **screen** checks credits, applies the
+  /// repair and persists it; null hides the Repair control (read-only callers,
+  /// or a world that has taken no damage / is not the player's).
+  final VoidCallback? onRepair;
 
   /// Drones moved per tap.
   ///
@@ -174,6 +181,11 @@ class PlanetDefenseCard extends StatelessWidget {
             ),
             const SizedBox(height: 8),
             PlanetInfoRow('Defense Level', '${planet.defenseLevel} / 4'),
+            if (citadelTierAbilities[planet.level] case final ability?)
+              PlanetInfoRow(
+                'Tier system',
+                '${ability.name} ${ability.status.label}',
+              ),
             // No two-decimal fraction here: that exists on the Resources card to
             // make a slow production track visibly move, and a drone stock is
             // read as a capability rather than watched tick by tick. The figures
@@ -201,6 +213,22 @@ class PlanetDefenseCard extends StatelessWidget {
             if (planet.canGarrison) ...[
               const SizedBox(height: 4),
               _garrisonRow(planet, onChange: onGarrisonChange),
+              if (onGarrisonChange != null && planet.availableDrones > 0)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: () => onGarrisonChange!(planet.storedDrones),
+                    icon: const Icon(Icons.shield_outlined, size: 15),
+                    label: Text(
+                      'Garrison all (${compact(planet.storedDrones)})',
+                      style: const TextStyle(fontSize: 11),
+                    ),
+                    style: TextButton.styleFrom(
+                      visualDensity: VisualDensity.compact,
+                      padding: const EdgeInsets.symmetric(horizontal: 4),
+                    ),
+                  ),
+                ),
               PlanetInfoRow(
                   'Available to load', compact(planet.availableDrones)),
             ] else ...[
@@ -211,6 +239,18 @@ class PlanetDefenseCard extends StatelessWidget {
               const PlanetInfoRow(
                   'Garrison', 'Needs Citadel tier 2 (Combat Computer)'),
             ],
+            if (planet.storedDrones > 0 && planet.activeGarrison == 0)
+              Padding(
+                padding: const EdgeInsets.only(top: 2, bottom: 2),
+                child: Text(
+                  planet.canGarrison
+                      ? '${compact(planet.storedDrones)} stored drones are not '
+                          'garrisoned and will not defend.'
+                      : '${compact(planet.storedDrones)} stored drones will not '
+                          'defend until Citadel tier 2.',
+                  style: TextStyle(fontSize: 10, color: Colors.amber.shade400),
+                ),
+              ),
             const SizedBox(height: 4),
             PlanetDefenseBar(
                 label: 'Shield',
@@ -222,6 +262,19 @@ class PlanetDefenseCard extends StatelessWidget {
                 value: planet.hull,
                 max: planet.maxHull,
                 color: Colors.green),
+            if (planet.needsDefenseRepair && onRepair != null) ...[
+              const SizedBox(height: 8),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: onRepair,
+                  icon: const Icon(Icons.build_rounded, size: 16),
+                  label: Text(
+                    'Repair citadel (${compact(planet.defenseRepairCost)} cr)',
+                  ),
+                ),
+              ),
+            ],
           ],
         ),
       ),

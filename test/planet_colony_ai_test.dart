@@ -399,31 +399,7 @@ void main() {
       );
     });
 
-    test('an undefended world is free to take, at any garrison size', () {
-      // **This is the half of "can the AI tell a defended world from an open
-      // one" that is currently true, and it is worth pinning because it is the
-      // property the *tier-1* ability rests on.**
-      //
-      // ## The half that is NOT pinned, and why
-      //
-      // The obvious companion assertion — "a level-6 Citadel is NOT takeable by
-      // one battleship" — **fails against the shipped code**, and it is
-      // recorded here rather than asserted:
-      //
-      // > Measured, a level-7 Zenith (34,000 shields, 120,000 armour) is
-      // > breached by **6,000 drones** — the same cost as a defenseless
-      // > level-1 rock. `InvasionService.plan` reads the world's shield pool and
-      // > armour and never writes them: nothing in an invasion spends them. So
-      // > `levelShield` rises 34,000-fold from tier 1 to tier 7 and changes
-      // > nothing, and **no gate can distinguish a defended world from an
-      // > undefended one.**
-      //
-      // Asserting the broken half would be a guard pinning a defect, which
-      // outlives its reason and reads as a specification. The fix needs a
-      // damage rate for drones against structures, which has no source figure
-      // (the source prices a world's *output* in ore, not a drone's effect on a
-      // citadel), so it is a design decision rather than a defect this test can
-      // encode. It is written up as the blocker in `citadel-info.md` Part X.9.
+    test('the AI can tell a defended citadel from an open world', () {
       final npc = pilot();
       final open = staffed(type: 'Ocean', owner: FactionClass.pirate)
         ..defenseLevel = 0
@@ -433,8 +409,30 @@ void main() {
         isTrue,
         reason: 'the source table calls level 1 "defenseless … can be taken by '
             'anyone who lands", and `WorldDefenseStats.forWorld` zeroes its '
-            'guns for that reason — so this must not become false as garrison '
-            'numbers change',
+            'guns for that reason',
+      );
+
+      // A tier-7 Zenith's shield and armour pools are 154,000 structure in
+      // total. At 10 structural damage per surviving drone, 6,000 drones
+      // cannot break it, while the 20,000-drone battleship can.
+      final zenith = staffed(type: 'Ocean', owner: FactionClass.pirate)
+        ..level = 7
+        ..defenseLevel = 4
+        ..shield = 34000
+        ..maxShield = 34000
+        ..hull = 120000
+        ..maxHull = 120000;
+      expect(
+        PlanetInvasionAi.canBeat(pilot(drones: 6000),
+            planet: zenith, attackerDrones: 6000),
+        isFalse,
+        reason: '60,000 structural damage is not enough for 154,000',
+      );
+      expect(
+        PlanetInvasionAi.canBeat(pilot(drones: 20000),
+            planet: zenith, attackerDrones: 20000),
+        isTrue,
+        reason: '200,000 structural damage breaks the citadel',
       );
     });
 
@@ -448,21 +446,27 @@ void main() {
       );
     });
 
-    test('the adjacency gate cannot miss a target findTarget would take', () {
+    test('the viability gate agrees with findTarget beyond one hop', () {
       // **A gate that says false for a real target is a goal that never runs.**
-      // Injected as a three-sector chain, which is the shape where a cheap gate
-      // and an expensive scan would disagree.
-      final a = sectorOf(staffed(type: 'Barren', owner: FactionClass.pirate),
-          id: 20, routes: [21]);
-      final b = sectorOf(staffed(type: 'Ocean', owner: FactionClass.pirate),
-          id: 21, routes: [20, 22]);
-      final c = sectorOf(staffed(type: 'Lava', owner: FactionClass.pirate),
+      // The first gate only checked adjacent sectors while findTarget searched up
+      // to maxTravelDistance, so a world two hops away was invisible to goal
+      // selection.
+      final a = Sector(id: 20, name: 'S20', x: 0, y: 0, warpRoutes: const [21]);
+      final b =
+          Sector(id: 21, name: 'S21', x: 1, y: 0, warpRoutes: const [20, 22]);
+      final c = sectorOf(staffed(type: 'Ocean', owner: FactionClass.pirate),
           id: 22, routes: [21]);
       final sectors = [a, b, c];
       final npc = pilot(atSector: 20);
-      expect(PlanetInvasionAi.hasTarget(npc, sectors: sectors), isTrue);
       expect(PlanetInvasionAi.findTarget(npc, sectors: sectors), isNotNull,
-          reason: 'precondition: the gate says yes and the scan must agree');
+          reason: 'precondition: the scan finds a target two hops away');
+      expect(PlanetInvasionAi.hasTarget(npc, sectors: sectors), isTrue,
+          reason: 'the viability gate must see the same reachable world');
+      expect(
+        PlanetInvasionAi.hasTarget(npc, sectors: sectors, maxTravelDistance: 1),
+        isFalse,
+        reason: 'and it still respects the travel limit',
+      );
     });
   });
 }

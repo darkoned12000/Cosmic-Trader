@@ -386,7 +386,10 @@ class NpcShip {
           (json['weaponSlots'] as Map<String, dynamic>?)?.cast<String, int>() ??
               {},
       drones: json['drones'] as int? ?? 0,
-      maxDrones: json['maxDrones'] as int? ?? 0,
+      maxDrones: () {
+        final saved = json['maxDrones'] as int? ?? 0;
+        return saved > 0 ? saved : shipDef.maxDrones;
+      }(),
       personality: NpcPersonality.values.firstWhere(
         (e) => e.name == json['personality'],
         orElse: () => NpcPersonality.traderMerchant,
@@ -445,6 +448,11 @@ class NpcShip {
       maxShields: shipDef.maxShields,
       cargo: {for (final name in CommodityRegistry.names) name: 0},
       weaponSlots: weaponSlots,
+      // A ship rolls out of the yard with a tenth of its drone hold filled.
+      // Heavier hulls can therefore invade straight away; light hulls need to
+      // top up from a faction world (NpcFleetService) before they can.
+      drones: shipDef.maxDrones ~/ 10,
+      maxDrones: shipDef.maxDrones,
       personality: assignPersonalityForFaction(faction, rng),
       memory: const NpcMemory(),
     );

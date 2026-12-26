@@ -79,4 +79,18 @@ void main() {
     final off = GameSettings.defaults().copyWith(fogOfWar: false);
     expect(GameSettings.fromJson(off.toJson()).fogOfWar, isFalse);
   });
+
+  test('planet economy settings round-trip and default on old saves', () {
+    final old = GameSettings.fromJson(const {});
+    expect(old.planetProductionMultiplier, 1.0);
+    expect(old.persistentWorldMode, isFalse);
+
+    final custom = GameSettings.defaults().copyWith(
+      planetProductionMultiplier: 3.0,
+      persistentWorldMode: true,
+    );
+    final restored = GameSettings.fromJson(custom.toJson());
+    expect(restored.planetProductionMultiplier, 3.0);
+    expect(restored.persistentWorldMode, isTrue);
+  });
 }

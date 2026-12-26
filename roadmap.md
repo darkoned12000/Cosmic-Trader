@@ -83,9 +83,9 @@ This table clarifies where ideas come from so we don't lose track.
 - [~] **Port management** — Screen exists; full upgrade/pricing/revenue balance and ownership depth pending. **[TW][2050]**
 - [~] **Hardware purchasing/equipment flow** — All 7 emporium tabs transact (credits + scrap), install/replace/refund flows exist; deeper slot validation, damage persistence, module effects, ammo/consumables, and shipyard/loadouts still pending. **[TW][2050]**
 - [~] **Communications** — Panel exists; real chat/mail/quest systems not fully implemented. **[TW][2050]**
-- [~] **Planet system** — Planet model/screen, colonization, production, citadel leveling, and timed construction are present; invasion combat/automation and some design phases remain. **[TW][2050]**
+- [~] **Planet system** — Planet model/screen, colonization, production, citadel leveling, timed construction, player/NPC invasion and citadel repair are present; player colony automation, a dedicated battle screen, and some design phases remain. **[TW][2050]**
 - [~] **Faction standing** — Model exists; reputation changes/UI/consequences incomplete. **[TW][2050]**
-- [~] **Testing/quality** — Good unit/widget coverage exists (1,735 tests across 157 test files), including shell-level autopilot and trade-route executor coverage, and CI now runs format, analyze and test (`tool/check.sh`), but coverage is uneven across UI/simulation systems. **[2050]**
+- [~] **Testing/quality** — Good unit/widget coverage exists (1,783 tests across 163 test files), including shell-level autopilot, trade-route executor and planet-invasion coverage, and CI runs format, analyze and test (`tool/check.sh`), but coverage is uneven across UI/simulation systems. **[2050]**
 
 ---
 
@@ -115,6 +115,7 @@ This table clarifies where ideas come from so we don't lose track.
 
 ### Recent Work (2026-12-24)
 
+- [x] **Planet invasion and living-universe planet work** — `InvasionService` now spends the citadel's shield and armour pools (shields first, then armour; `structureDamagePerDrone = 10`), always fires at least one opening volley from a garrisonless citadel, and distinguishes `repelled`, `structureHeld` and `breached`. `PlanetScreen._invadePlanet` previews and confirms, commits both sides' losses, transfers ownership on breach, and reports citadel damage; unclaimed worlds offer Claim rather than a pointless Attack. The new `PlanetInvasionPreviewDialog` explains stored-vs-garrison drones and the `PlanetInvasionResultDialog` animates drones, garrison, shields, armour and waves; `PlanetDefenseCard` warns about ungarrisoned drones, offers `Garrison all`, and provides a credit-priced citadel repair. NPCs got an `invadePlanet` goal driven by `PlanetInvasionAi`, seeded ship drones and a `NpcFleetService` that loads faction-world drones onto co-located ships, plus `NpcExpansionService` to claim unclaimed worlds on a cadence (claimed worlds then enter `NpcColonyService`). Tests cover structure damage, player commit/capture, NPC conquest and refusal, fleet loading, expansion and the animated preview/result dialogs. **[TW][2050]**
 - [x] **Explore autopilot (Phase 1.4) completed** — dedicated Explore tab and console; policies (Coverage/Safest/Profit/Avoid hazards); guardrails (energy reserve, hull/shield floors, hostile stop, cargo, credits target, step quota, typed/Danger/homeworld avoid list); simulated plan preview; auto-refuel at charted Hardware Emporiums with service-refusal check; Stop/Retreat/Relocate engagement handling (including starting in a hostile sector and missing-fallback messages); run report; in-run trading fallback when the frontier is exhausted. The run lives in `GameShell` so switching tabs does not stop it, and the Sector screen carries a red Stop Auto-Explore while running. **[SWATH][2050]**
 - [x] **Fog of war toggle** — persisted `GameSettings.fogOfWar` (default true) driving the Galaxy Map and its detail panels, with a switch on the Explore console. It is display-only and never rewrites the pilot log; other knowledge-gated surfaces keep their own rules. **[2050]**
 - [x] **Trade route planner and executor (Phase 1.5)** — `TradeRouteService.legs`/`preview` quote per-port standing, nullable stock (`null` unknown / `0` sold out), risk level and intel warnings; `TradeRouteService.guardrail` is the pure between-cycle stop rule (hull, shield, hostile, runtime, live-price min profit); `TradeRouteWidget` renders the preview and guardrail controls; the executor shares `AutoTradeService`, honours `TradeSpeed` pacing, and ends with a per-cycle Trade Run Report. The Trade Finder can save a pair as a saved route. **[SWATH][2050]**
@@ -307,7 +308,7 @@ This table clarifies where ideas come from so we don't lose track.
 - [x] Player-vs-port combat. **[TW][2050]**
 - [ ] Ship-to-ship combat polish: clearer logs, weapon feedback, status effects, retreat rules. **[TW][2050]**
 - [ ] Ship-to-port combat depth: defense tiers, bombardment, blockade, surrender/tribute outcomes. **[TW][2050]**
-- [ ] Ship-to-planet combat/invasion (see Phase 5). **[TW]**
+- [~] Ship-to-planet combat/invasion (see Phase 5). **[TW]** The deterministic invasion exchange (garrison waves, citadel fire, shield/armour structure damage) is shipped for both the player and NPCs, with preview/result dialogs; a dedicated battle screen is still open.
 - [ ] Planet-to-planet combat/raids (new) — abstracted or tactical, depending on scope. **[2050]**
 - [ ] Damage persistence, repair costs, disabled systems, emergency warp. **[TW][2050]**
 
@@ -338,37 +339,37 @@ This table clarifies where ideas come from so we don't lose track.
 
 ### 5.1 Planet Model & Generation
 
-- [~] Basic planet model exists; redesign required per `planets.md`. **[TW][2050]**
-- [~] Implement Phase A: enhanced planet model, type config, production multipliers, atmosphere. **[2050]** Core model/config largely present; verify against final `planets.md` spec.
-- [~] Implement Phase B: universe generator homeworld placement and planet pools. **[2050]** Homeworld placement and planet generation exist; validate uniqueness/pool rules.
-- [~] Add planet image pool mapping and case-safe asset loading. **[2050]** Image pools exist; case-safe loading should be verified across platforms.
-- [~] Add planet naming pool and uniqueness rules. **[2050]** Naming/generation exists; uniqueness rules need confirmation.
+- [x] Basic planet model implemented per `planets.md`. **[TW][2050]** Ten world types (six sourced TW2002 classes + four derived types), atmospheres, production triangle, storage, Citadel levels 1–7, defenses and image pools live in `lib/data/models/planet.dart` and `planet_classes.dart`.
+- [x] Implement Phase A: enhanced planet model, type config, production multipliers, atmosphere. **[2050]** `Planet.planetAtmospheres`, `Planet.typeMultipliers` (flavour/UI; live production comes from `PlanetClassSpec`), `PlanetClassSpec`, and `Planet.baseStorageByType`. Guarded by `test/planet_class_test.dart`, `test/planet_test.dart` and `test/planets_knowledge_base_test.dart`.
+- [x] Implement Phase B: universe generator homeworld placement and planet pools. **[2050]** Primary + backup homeworlds per major faction and two pirate outposts are assigned by `_assignHomeworlds` / `_assignOneHomeworld` / `_assignOutposts`; sectors get 1..`planetsPerSector` worlds at `planetDensity` in `_fillSector`; images come from `Planet.randomImageFor`. `test/universe_generation_test.dart` pins one primary per major faction, unique homeworld names, 3 backups and 2 pirate outposts.
+- [x] Add planet image pool mapping and case-safe asset loading. **[2050]** `Planet.imagePool`, `Planet.imageFolder` and `Planet.randomImageFor` are one path rule shared by the universe generator and `WorldForging`; `test/planet_image_assets_test.dart` is a filesystem guard over every pool entry, every type, and 50 launch seeds. Note: the `Ice` pool uses `Ice_world_3.gif` (lowercase `world`), matching the file on disk; `Barren` intentionally reuses `Moon_*.gif`.
+- [x] Add planet naming pool and uniqueness rules. **[2050]** The pool has 99 names; `Planet.generateVariantName` and `WorldForging.suggestName` avoid names already in the sector, with a `Sector <id>-<n>` fallback (now also checked against the sector's names). The universe generator reserves the fixed homeworld names and enforces unique names within a sector and across the galaxy via `_uniquePlanetName` / `_planetNamesInUse` (deterministic retry offsets keep the RNG sequence unchanged; final fallback is `"<base> <sector>-<n>"`). `test/universe_generation_test.dart` pins global uniqueness and unique homeworld names. The comment claiming 100 entries was corrected.
 
 ### 5.2 Discovery, Claiming, and Colonization
 
 - [~] Implement Phase C: scan-before-landing, manual scan turn cost, scanner auto-scan. **[TW][2050]**
-  - [x] Manual planet scan exists and costs energy (`ScanService` / planet screen).
-  - [ ] Scanner module auto-scan on sector entry.
-- [~] Implement Phase D: colonist transport from Terra, load/unload, cargo rules. **[TW]** Colonist transfer/transport mechanics exist; verify full Terra-source/cargo-rule parity with design.
-- [x] Claim unowned planets; ownership tracked on player/faction. **[TW][2050]**
-- [~] Planet management UI: overview, population, production, storage, defense, construction. **[TW][2050]** Core management UI exists; continue polishing depth/clarity.
-- [~] Colonist assignment tracks: minerals, organics, industrial, fighters. **[TW]** Workforce tracks exist; drones/fighters are derived from production, not a manual track.
+  - [x] Manual planet scan exists and costs energy: `ScanService.scanPlanet` spends `EnergyService.scanCost` (1), sets `planet.scanned`, grants +1 standing with the owner faction, persists and logs; the Sector panel and Planet screen share the one verb.
+  - [ ] Scanner module auto-scan on sector entry — there is no Scanner `ModuleType` in the catalogue (`hardware_data.dart` ships warpCoreBooster, targetingComputer, cargoExpansion, solarArray, autoRepair, shieldCapacitor, cloakGenerator, afterburner, cargoShield).
+- [x] Implement Phase D: colonist transport from Terra, load/unload, cargo rules. **[TW]** Abstract shipment: buying colonists dispatches from the pilot's own faction homeworld (Terra fallback if no capital), priced at `15 × hops^1.5` with a per-shipment engine cost via `ColonistSupply` / `Planet.dispatchColonists`, landing after `Planet.colonistTransitDelayTicks` (2) through `PlanetProductionService`. Physical transport: `Load` moves only **reserve** colonists off an owned world into `player.cargo['colonists']`, bounded by `reserveColonists` and free `maxCargo`; `Unload` lands them into `population`, bounded by `colonistMax - population - colonistsInTransit`. `cargo['colonists']` counts toward `cargoUsed`, shows in the Ship cargo card, and is excluded from NPC commodity trading and from the pre-trade-route cargo donation. Covered by `test/planet_cargo_transfer_test.dart`.
+- [x] Claim unowned planets; ownership tracked on player/faction. **[TW][2050]** `PlanetScreen._claimPlanet` sets `Planet.owner` to the player's faction, applies alignment and persists; NPCs claim worlds through `NpcExpansionService`.
+- [x] Planet management UI: overview, population, production, storage, defense, construction. **[TW][2050]** `PlanetScreen` plus `lib/widgets/planet/*`: header/world selector, resources, defense (garrison/repair/warnings), colony/workforce, construction panel, level preview, transfers, market/treasury. Covered by `test/planet_panel_layout_test.dart`, `test/planet_defense_garrison_ui_test.dart`, `test/planet_colony_ui_test.dart` and `test/planet_invasion_ui_test.dart`.
+- [x] Colonist assignment tracks: minerals, organics, industrial, fighters. **[TW]** Implemented as three workforce tracks (`_adjustWorkforce`) plus a reserve; drones/fighters are derived from the three tracks' output (`Planet.droneOutput`) rather than being a fourth manual track, by design.
 
 ### 5.3 Production & Citadel Progression
 
 - [~] Implement Phase E: tick-based production, upkeep, storage caps, fighter production. **[TW][2050]** `PlanetProductionService` handles tick production/upkeep/storage; fighter/drone output is derived.
-- [~] Implement Phase F: Citadel levels 1-6 with real unlocks and resource deposits. **[TW]** Leveling/costs/build timers/defense bonuses exist; verify all intended unlocks and balance.
-- [~] Level-up benefits must feel powerful: storage, defenses, production cap, perks, intel. **[2050]** Some benefits exist; balance/pass still needed.
+- [~] Implement Phase F: Citadel levels 1-7 with real unlocks and resource deposits. **[TW]** Leveling/costs/build timers/defense bonuses exist; verify all intended unlocks and balance. See §5.6 for the full table and the `constructionTotalTicks`/ability/tier-audit findings.
+- [~] Level-up benefits must feel powerful: storage, defenses, production cap, perks, intel. **[2050]** Some benefits exist; production cap is currently clamped to the class ceiling and higher-tier abilities are not surfaced in the planet view — see §5.6.
 - [ ] Planet-to-port supply chains / logistics options. **[2050]**
 - [ ] Planet specialization: mining, farming, industry, military, research. **[2050]**
 
 ### 5.4 Planet Defense & Invasion
 
-- [~] Implement Phase H: planet combat screen based on port combat pattern. **[TW][2050]** `InvasionService`/planet attack flow exists in parts; full invasion combat loop, NPC aggression, and defense consumption remain incomplete.
-- [ ] Defense layers: fighters/drones, shields, hull, turrets/quasars, special abilities by level. **[TW][2050]**
-- [ ] Outcomes: capture, plunder, blockade, destroy, retreat. **[TW][2050]**
+- [~] Implement Phase H: planet combat screen based on port combat pattern. **[TW][2050]** `InvasionService` plans the deterministic exchange with garrison waves, per-wave citadel fire, and surviving-drone damage to shields then armour; `PlanetScreen._invadePlanet` (with preview/confirmation and result dialog) and the NPC `invadePlanet` goal both commit it. A dedicated animated battle screen is still open.
+- [~] Defense layers: fighters/drones, shields, hull, turrets/quasars, special abilities by level. **[TW][2050]** Garrison drones fight in waves, citadel firepower fires per wave, and shields/armour are spent. Special-ability effects beyond the shared firepower table are not yet wired into invasion.
+- [~] Outcomes: capture, plunder, blockade, destroy, retreat. **[TW][2050]** Capture, repelled, and citadel-held (`structureHeld`) outcomes are implemented; plunder, blockade, destroy and retreat are not.
 - [ ] Planet-to-planet attack/raid option (new): launched from owned citadels/fleets. **[2050]**
-- [ ] Invasion consequences: faction standing, retaliation, event log entries. **[2050]**
+- [~] Invasion consequences: faction standing, retaliation, event log entries. **[2050]** Player captures charge faction standing and log action/world news; NPC-captured-world retaliation and further faction consequences are still open.
 
 ### 5.5 Homeworlds & NPC Repopulation
 
@@ -376,6 +377,126 @@ This table clarifies where ideas come from so we don't lose track.
 - [ ] Destroying/claiming homeworld stops normal faction spawning. **[2050]**
 - [ ] Backup homeworld mechanic for surviving NPC factions. **[2050]**
 - [ ] Faction extinction safeguards and balancing (no dead universe, no infinite spam). **[2050]**
+
+### 5.6 Planet Production & Citadel Audit (2026-12-24)
+
+This captures the full comparison against stock TradeWars 2002 (TW2002) and every issue found in the live code. Cosmic Trader deliberately differs from stock TW2002: it has **10 world types** (the six sourced TW2002 classes below plus four derived types), it removed Class U / Gas Giant, and it layers ports, trade jobs, NPC automation and a second economy on top. Sources for the stock figures: [The Planet Handbook](https://www.thestardock.com/files/Site%20Caps/TWCabal/planets.html), the [Break Into Chat TW2002 page](https://breakintochat.com/wiki/TradeWars_2002), and `planets.md`.
+
+#### A. Stock TW2002 classes vs shipped Cosmic Trader tables
+
+`maxOutputPerDay = optimumColonists ~/ colonistsPerUnit`; `optimumColonists = maxColonists ~/ 2`; `maxDronesPerDay = (sum of max daily outputs) ~/ colonistsPerDrone`.
+
+| Class | Cosmic Trader type | Ore / Org / Equ ratios | Max colonists/track | Optimum/track | Max daily Ore / Org / Equ | Max drones/day | Base storage Ore / Org / Ind |
+|---|---|---|---:|---:|---|---:|---|
+| M | Terran | 3 / 7 / 13 | 30,000 | 15,000 | 5,000 / 2,142 / 1,153 (**8,295**) | 829 | 100k / 100k / 100k |
+| K | Desert | 2 / 100 / 500 | 40,000 | 20,000 | 10,000 / 200 / 40 (**10,240**) | 682 | 200k / 50k / 10k |
+| O | Ocean | 20 / 2 / 100 | 200,000 | 100,000 | 5,000 / 50,000 / 1,000 (**56,000**) | 3,733 | 100k / 1M / 50k |
+| L | Mountain | 2 / 5 / 20 | 40,000 | 20,000 | 10,000 / 4,000 / 1,000 (**15,000**) | 1,250 | 200k / 200k / 100k |
+| C | Ice | 50 / 100 / 500 | 100,000 | 50,000 | 1,000 / 500 / 100 (**1,600**) | 64 | 20k / 50k / 10k |
+| H | Lava | 1 / — / 500 | 100,000 | 50,000 | 50,000 / 0 / 100 (**50,100**) | 1,002 | 1M / 10k / 100k |
+| U | *(not in game — Gas Giant removed)* | — | 3,000 | 1,500 | 0 / 0 / 0 | 0 | 10k / 10k / 10k |
+
+Class L equipment storage is **100,000** in `Planet.baseStorageByType['Mountain']` (matching the corrected TW2002 figure, not the 200,000 typo in older notes). `Planet.baseStorageByType` is now the single storage table; the unused `ProductSpec.storageCap` was removed.
+
+The four derived types (`sourced: false`) in Cosmic Trader:
+
+| Type | Max daily Ore / Org / Equ | Max drones/day | Base storage Ore / Org / Ind |
+|---|---:|---:|---|
+| Jungle | 5,000 / 7,500 / 1,000 (**13,500**) | 1,125 | 80k / 600k / 60k |
+| Moon | 2,000 / 0 / 333 (**2,333**) | 116 | 30k / 15k / 25k |
+| Barren | 6,666 / 0 / 200 (**6,866**) | 381 | 250k / 12k / 40k |
+| Toxic | 12,500 / 0 / 833 (**13,333**) | 888 | 300k / 10k / 60k |
+
+Key notes:
+- `Planet.typeMultipliers` (e.g. Terran industrial 1.2) is **flavour only** today. It drives `canProduce`, `dominantCommodity` and the Planet Guide, not production. Production is driven by `PlanetClassSpec` in `lib/data/models/planet_classes.dart`.
+- **Terran expected 3–4x higher output?** Stock TW2002's Class M genuinely produces only **8,295 goods/day + 829 drones/day** at its optimum, so the shipped table is faithful to the source. Terran is also *not* the top total producer — Ocean (56,000/day) and Lava (50,100/day) are far higher. If you remembered bigger numbers, the likely causes are an earlier build before the class caps (the old linear formula was ~29× richer, recorded in `planets.md`) or expecting Citadel levels to multiply maximum output (they currently cannot, see below).
+- **Universal fighter cap:** stock TW2002 lets every planet hold up to **1,000,000 fighters**. Cosmic Trader instead derives `Planet.maxDrones = (maxMinerals * 0.25).round()` — e.g. Terran 25,000 at level 1 and 225,000 at level 7; Lava 250,000 at level 1 and 2,250,000 at level 7. This is a deliberate-but-undocumented divergence worth deciding on.
+
+#### B. Storage (already capped for Terran)
+
+Terran base storage is 100,000 per commodity at level 1 and scales with `Planet.levelStorageScale`; `Planet.maxDrones` is 25% of the mineral store; the overflow shipment pool is `pendingCapMultiple = 250` × the working store:
+
+| Level | Storage scale | Terran working store each | Terran drone store | Overflow pool each |
+|---:|---:|---:|---:|---:|
+| 1 | 1.00 | 100k | 25k | 25M |
+| 2 | 1.40 | 140k | 35k | 35M |
+| 3 | 2.00 | 200k | 50k | 50M |
+| 4 | 3.00 | 300k | 75k | 75M |
+| 5 | 4.50 | 450k | 112.5k | 112.5M |
+| 6 | 6.50 | 650k | 162.5k | 162.5M |
+| 7 | 9.00 | 900k | 225k | 225M |
+
+So “Terran should have a maximum storage capacity” is already true: the working store shown as `stored / cap` is hard-capped, and only the overflow **shipment pool** (250×) extends it. `Planet.baseStorageByType` is the single storage table; the previously duplicated `ProductSpec.storageCap` was removed (it had disagreed for the four derived types: Jungle, Moon, Barren, Toxic). `Planet.minimumTicksOfOutput = 120` means 120 ticks = **1 hour** at 30s/tick, not “~2 hours” or “one game day”; the Planet Guide and the design docs now say 1 hour.
+
+#### C. Citadel levels as implemented
+
+Live tables are in `lib/data/models/planet.dart`:
+
+| Level | Title | Defence | Shield | Armour | Storage × | Pop cap × | Development × |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | Outpost | 0 | 0 | 1,000 | 1.00 | 1.00 | 1.00 |
+| 2 | Settlement | 1 | 2,000 | 4,000 | 1.40 | 1.60 | 1.15 |
+| 3 | Colony | 2 | 5,000 | 10,000 | 2.00 | 2.80 | 1.30 |
+| 4 | Fortified Colony | 3 | 8,000 | 20,000 | 3.00 | 5.00 | 1.50 |
+| 5 | Planetary Base | 4 | 14,000 | 40,000 | 4.50 | 8.00 | 1.70 |
+| 6 | Citadel | 4 | 22,000 | 70,000 | 6.50 | 12.00 | 2.00 |
+| 7 | Zenith | 4 | 34,000 | 120,000 | 9.00 | 18.00 | 2.30 |
+
+| Transition | Colonists gate | Minerals | Organics | Industrial | Build ticks | Time at 30s/tick |
+|---|---:|---:|---:|---:|---:|---:|
+| 1→2 | 250 | 250 | 150 | 100 | 15 | 7.5 min |
+| 2→3 | 1,000 | 1,000 | 600 | 400 | 30 | 15 min |
+| 3→4 | 4,000 | 4,000 | 2,500 | 1,500 | 60 | 30 min |
+| 4→5 | 15,000 | 20,000 | 12,000 | 7,000 | 120 | 1 hr |
+| 5→6 | 50,000 | 80,000 | 50,000 | 30,000 | 160 | 80 min |
+| 6→7 | 120,000 | 180,000 | 120,000 | 70,000 | 220 | 110 min |
+
+- Total 1→7 build time: **605 ticks = 5.04 hours** of play at 30s/tick. `levelConstructionTicks` in `planet.dart` is the live table; `constructionTimeScale` in `GameSettings` is a local preference (Instant 0, Fast 0.5, Standard 1.0, Slow 2.0) applied when a build starts.
+- The TW2002 per-class Citadel day table (Class M 4/4/5/10/5/15 = 43 days total, Class H Volcanic 52, Class K/O 36, Class L 37, Class C 34) was present in the dead `PlanetClassSpec.citadels`/`CitadelLevel` data. That dead data was removed in the refactor; the figures remain here as the reference for a future persistent-day preset.
+- `citadelTierAbilities` (`planet_classes.dart`) designs 7 capabilities and now uses `CitadelAbilityStatus`: L1 Undefended and L2 Combat Computer are `implemented`; L4 Quasar Cannon and L6 Shielding are `partial`; L3 Power Plant, L5 Doctrine and L7 Transwarp are `planned`. The Planet Guide and planet view render the same status.
+
+#### D. Concrete bugs and stale surfaces found
+
+- [x] **Progress bar ignored build speed.** `Planet.constructionTotalTicks` (`planet.dart:1991`) used `constructionLengthFor(level)` at the default scale 1.0 while `startConstruction(timeScale: ...)` stored only `constructionTicksRemaining`. Fixed by persisting `constructionTicksTotal` at start and using it for `constructionTotalTicks`, `constructionProgress` and `PlanetConstructionPanel`, with a legacy fallback for old saves.
+- [x] **Settings → Planet Construction omitted 6→7.** `lib/screens/settings_screen.dart` looped `[1, 2, 3, 4, 5]`. Now iterates `Planet.levelTransitions` (1→2 through 6→7).
+- [x] **Tier-ability data was stale and duplicated.** `citadelTierAbilities` now carries `CitadelAbilityStatus` (implemented / partial / planned) with honest values; `planets_knowledge_base.dart` derives its intro counts and per-tier markers from that status, no longer claims “Only the first is built”, no longer lists Invasion under “Designed, Not Yet Available”, and its production formula, sample and storage-hour note are generated from the model. `_showLevelPreview` now shows the target tier's system and status, and `PlanetDefenseCard` shows the current tier's system and status.
+- [ ] **Development cannot raise maximum output.** `Planet.outputPerDayFor` clamps `base * yieldScale` to the class ceiling, so levels 2–7 only help low-`productionEfficiency` worlds reach the ceiling. At optimum, a level-1 and level-7 Terran both max at 8,295 goods/day. The Planet Guide now states the cap; the balance decision is still open.
+- [x] **Dead/contradictory Citadel data removed.** The unused per-class `CitadelLevel`/`PlanetClassSpec.citadels` table, the `citadelAbilities` prose map, and the uncalled `PlanetClassTuning` overlay were deleted. `classSpecFor(type)` resolves the single `planetClasses` table with a neutral fallback.
+- [~] **Production multiplier decision.** The single-rule framework is in place (`GameSettings.planetProductionMultiplier`, 1.0×–4.0× presets, applied through `PlanetEconomy`), so the player can get the faster feel without editing sourced tables. Still undecided: whether `levelDevelopment` should be allowed to raise the class ceiling (currently 2.30× at Zenith, clamped so level 1 and 7 have the same maximum output).
+- [ ] **Long-term / multiplayer Citadel pacing.** `GameTickService`'s timer and `GameSettings.worldTick` are local client state; `constructionTimeScale` is a player preference. For a persistent online server, the server must own the clock and rules, store an absolute completion tick (not only a remaining count), and choose a persistent-duration preset (stock TW2002 is 34–52 days total; Class M 43). Keep Instant/Fast/Standard as single-player/host presets. Port upgrades have no timer at all today (instant credit purchases).
+- [x] **Derived-type storage tables reconciled.** `ProductSpec.storageCap` removed; `Planet.baseStorageByType` is the single storage source and `test/mountain_class_test.dart` pins the live Mountain row.
+- [x] **Production multiplier framework.** `GameSettings.planetProductionMultiplier` (1.0× Classic / 2.0× Fast / 3.0× Rich / 4.0× Abundant) feeds `PlanetEconomy.productionMultiplier`, applied once in `outputPerDayFor` and `maxDailyOutputFor`; `GameShell` applies it from loaded/changed settings. A future multiplayer server can supply the same value.
+- [x] **Persistent-world Citadel timing.** `GameSettings.persistentWorldMode` switches `Planet.constructionLengthFor` to `persistentLevelConstructionTicks` (stock TW2002 Class M 4/4/5/10/5/15 days = 43 days total) and ignores local construction speed presets. The true server-authoritative clock and absolute completion tick remain a multiplayer architecture task.
+- [x] **Invasion preview consistency, drone slider and animation.** `InvasionService` now:
+  - loses all committed drones when the Citadel kills the ship before the garrison engages (`shipDestroyed`);
+  - fires one opening volley from a garrison-less Citadel;
+  - exposes `worldVolleys`.
+  The preview is now a stateful dialog with a drone-commitment slider, quick presets (100 / 1K / Half / Max), animated projected bars and an animated outcome banner; the result dialog animates drones, garrison, shields, armour and waves. Zero drones cannot be sent.
+- [ ] **Invasion weapons framing.** The emporium sells 12 `WeaponType`s including `ruptureTorpedo`, `torpedoPod` and `swarmMissile`, but `InvasionService` does not read ship weapons yet (only drones/hull/shields). Future work: an optional invasion-support input derived from equipped weapons/torpedoes, with its own balance pass.
+
+#### E. Recommended order of work
+
+1. ~~Fix `constructionTotalTicks` persistence + add Fast/Slow progress tests.~~ — done.
+2. ~~Fix the Settings 6→7 row and reconcile `citadelTierAbilities` / Planet Guide text / level preview.~~ — done.
+3. ~~Remove dead Citadel data (`CitadelLevel`, `citadelAbilities`, `PlanetClassTuning`).~~ — done.
+4. Decide drone cap (derived vs TW2002’s 1M) and any further production-ceiling changes.
+5. ~~Resolve the derived-type `ProductSpec.storageCap` vs `baseStorageByType` duplication.~~ — done.
+6. Before online multiplayer: move `GameClock`/tick authority and construction rules server-side; `persistentWorldMode` is the local preset waiting for that server.
+
+#### F. Multiplier framework & remaining decisions
+
+- **Production multiplier — implemented as one rule with two authorities, not two arithmetic paths.**
+  - `PlanetEconomy` carries `productionMultiplier` (default 1.0) and `persistentWorldMode`.
+  - Single-player reads it from local `GameSettings` (presets Classic 1.0× / Fast 2.0× / Rich 3.0× / Abundant 4.0×).
+  - Multiplayer's server/universe config will supply the same object; client settings must not override it.
+  - Applied once in `Planet.outputPerDayFor` and `maxDailyOutputFor` so the cap and display agree. `droneOutput` and `supplyDraw` derive from output and follow automatically; NPC colony valuation (`PlanetInvasionAi.droneRatePerDay`) and economy caps will need a review when the multiplier is not 1.0.
+- **Level development clamp:** keep the clamp as the default to preserve stock class identities and published fighter figures. Development continues to recover low `productionEfficiency` up to the class ceiling. Raising the ceiling remains a balance option, not a bug fix.
+- **Derived-type storage mismatch — resolved:** `ProductSpec.storageCap` was removed and `Planet.baseStorageByType` is the single storage source (it already models imported goods, including tracks a world cannot produce). The former disagreements were Jungle 80k/600k/60k vs 200k/400k/60k; Moon 30k/15k/25k vs 150k/40k; Barren 250k/12k/40k vs 400k/30k; Toxic 300k/10k/60k vs 500k/80k.
+- **Server-authoritative clock / persistent-day preset:** `GameClock` is already the single clock and should remain tick-based, but the tick driver and `worldTick` persistence must move to the server for multiplayer. Persist an absolute completion tick (or started-at + total) so a reload cannot lose or invent progress, and add a server-side Citadel pace preset with stock TW2002 day values (Class M 43 days total; Class H 52; K/O 36; L 37; C 34) alongside the current sandbox pace (605 ticks ≈ 5 hours).
+- **Planet view artwork:** enlarged the header planet GIF from 100 to 150 logical pixels (50% larger) while keeping `BoxFit.contain` so its aspect ratio is preserved; the fallback box matches at 150.
+- **Physical colonist transport and generator name uniqueness:** `Load`/`Unload` on the colonist row now move reserve colonists through `player.cargo['colonists']` and `cargoUsed`, alongside the abstract `Recruit` shipment; generated worlds are named uniquely within a sector and across the galaxy. See §5.1 and §5.2.
+- **Production and Citadel settings:** `game_settings.dart` now has `planetProductionMultiplier` and `persistentWorldMode`, surfaced in Settings → Planet Construction; `PlanetEconomy` is the runtime rule set. `ProductSpec.storageCap` was deleted in favour of `Planet.baseStorageByType`.
+- **Invasion preview fixes:** a zero-garrison Citadel with firepower fires one opening volley; when that volley kills the attacker, all committed drones are counted as lost and the preview explains the ship destruction instead of reporting 0 drones lost. Players can choose how many drones to send with a slider or quick presets.
 
 ---
 

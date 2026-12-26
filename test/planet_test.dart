@@ -214,6 +214,12 @@ void main() {
       }
     });
 
+    test('levelTransitions covers every tier through the top', () {
+      expect(Planet.levelTransitions.map((t) => '${t.from}->${t.to}'),
+          ['1->2', '2->3', '3->4', '4->5', '5->6', '6->7']);
+      expect(Planet.levelTransitions.last.to, Planet.maxLevel);
+    });
+
     test('the cap grows with the level', () {
       final world = Planet(name: 'X', planetType: 'Toxic');
       final atOne = world.colonistMax;
@@ -351,6 +357,57 @@ void main() {
           reason: 'a finished build is not 100% progress, it is done');
     });
 
+    test('a Fast build starts at 0 progress and keeps its own total', () {
+      final planet = ready();
+      planet.startConstruction(timeScale: 0.5);
+      final expected = Planet.constructionLengthFor(1, timeScale: 0.5);
+      expect(planet.constructionTicksRemaining, expected);
+      expect(planet.constructionTotalTicks, expected,
+          reason: 'the total must be the scaled length that was started');
+      expect(planet.constructionProgress, 0.0,
+          reason: 'a fresh build has not completed a tick');
+    });
+
+    test('a Slow build is not clamped to the unscaled total', () {
+      final planet = ready();
+      planet.startConstruction(timeScale: 2.0);
+      final expected = Planet.constructionLengthFor(1, timeScale: 2.0);
+      expect(expected, greaterThan(Planet.constructionLengthFor(1)));
+      expect(planet.constructionTotalTicks, expected);
+      expect(planet.constructionProgress, 0.0);
+      planet.advanceConstruction();
+      expect(planet.constructionProgress, closeTo(1 / expected, 0.0001));
+    });
+
+    test('the started total survives save/load and finishes on the final tick',
+        () {
+      final planet = ready();
+      planet.startConstruction(timeScale: 0.5);
+      final total = planet.constructionTotalTicks;
+      final restored = Planet.fromJson(planet.toJson());
+      expect(restored.constructionTotalTicks, total);
+      expect(restored.constructionProgress, 0.0);
+      for (var i = 0; i < total; i++) {
+        restored.advanceConstruction();
+      }
+      expect(restored.level, 2);
+      expect(restored.constructionTotalTicks, 0);
+    });
+
+    test(
+        'a legacy in-progress save without a total falls back to the level length',
+        () {
+      final planet = ready();
+      planet.constructionTicksRemaining = 5;
+      planet.constructionTarget = 2;
+      final json = planet.toJson()..remove('constructionTicksTotal');
+      final restored = Planet.fromJson(json);
+      expect(restored.constructionTicksTotal, 0);
+      expect(restored.constructionTotalTicks, Planet.constructionLengthFor(1));
+      expect(restored.constructionProgress,
+          closeTo(1 - 5 / Planet.constructionLengthFor(1), 0.0001));
+    });
+
     test('destroy clears a running build', () {
       // Same reasoning as the spawn timers: a corpse carrying a live countdown
       // would be granted a level by the tick for a world that no longer exists.
@@ -411,6 +468,40 @@ void main() {
       final planet = Planet(name: 'Kravos', planetType: 'Lava')..destroy();
 
       expect(Planet.fromJson(planet.toJson()).isDestroyed, isTrue);
+    });
+  });
+
+  group('citadel repair', () {
+    test('a damaged citadel reports its missing points and cost', () {
+      final p = Planet(
+        name: 'Xandor',
+        planetType: 'Terran',
+        shield: 2000,
+        maxShield: 5000,
+        hull: 10000,
+        maxHull: 40000,
+      );
+      expect(p.needsDefenseRepair, isTrue);
+      expect(p.missingDefensePoints, 33000);
+      expect(p.defenseRepairCost, 33000 * Planet.repairCreditsPerPoint);
+    });
+
+    test('repairDefenses restores shields and armour to their maxima', () {
+      final p = Planet(
+        name: 'Xandor',
+        planetType: 'Terran',
+        shield: 0,
+        maxShield: 8000,
+        hull: 500,
+        maxHull: 20000,
+      );
+      expect(p.repairDefenses(), isTrue);
+      expect(p.shield, 8000);
+      expect(p.hull, 20000);
+      expect(p.needsDefenseRepair, isFalse);
+      expect(p.defenseRepairCost, 0);
+      expect(p.repairDefenses(), isFalse,
+          reason: 'a full citadel has nothing to repair');
     });
   });
 

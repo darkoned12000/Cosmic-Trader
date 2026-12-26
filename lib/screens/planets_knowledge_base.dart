@@ -4,6 +4,7 @@ import 'package:cosmic_trader/data/models/planet.dart';
 import 'package:cosmic_trader/data/models/planet_classes.dart';
 import 'package:cosmic_trader/services/colonist_supply.dart';
 import 'package:cosmic_trader/services/energy_service.dart';
+import 'package:cosmic_trader/services/game_clock.dart';
 import 'package:cosmic_trader/core/number_format.dart';
 import 'package:flutter/material.dart';
 
@@ -80,14 +81,19 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
             Icons.trending_up_rounded,
             'Production',
             [
-              'Each tick, every track delivers:',
+              'Each tick, every track delivers by the production triangle:',
               '',
-              '    colonists on track  ×  type multiplier  ×  world efficiency  ×  development',
+              '    at or below half the track maximum:  colonists on track ÷ class ratio',
+              '    above half the track maximum:        (max colonists − colonists) ÷ class ratio',
+              '',
+              'Output therefore peaks at exactly half a track\'s maximum and falls to zero at the maximum. The class ratios and track maxima come from the world type (for example Terran is 3 / 7 / 13 with 30,000 maximum colonists per track).',
               '',
               'World efficiency (${Planet.minEfficiency}–${Planet.maxEfficiency}) is rolled once when the galaxy is generated, so two identical worlds are not identical colonies.',
-              'Development is your Citadel level. It is deliberately shallow — see the Citadel section for why.',
+              'Development is your Citadel level. It scales the result up to the class maximum, but the output is capped at that maximum — see the Citadel section.',
+              if (PlanetEconomy.productionMultiplier != 1.0)
+                'The universe production multiplier is ×${PlanetEconomy.productionMultiplier.toStringAsFixed(2)} — every good and drone output below is scaled by it.',
               '',
-              'Per-tick output is usually a fraction of a unit. A Jungle minerals track staffed with 5,000 colonists yields about 0.38 a tick, so the stored whole number moves only every few ticks. The Resources card shows two decimals and includes the fraction not yet banked, which is why a working colony can look like a still one — it is not, and nothing is being rounded away.',
+              _productionExample(),
               '',
               'Drones are derived, not staffed: a day of drones is the sum of the three tracks\' output divided by a per-class figure, so the ceiling on your fleet falls out of the production caps rather than being a separate number. Overstaffing a track past its optimum lowers all three outputs, and therefore the drones too.',
               '',
@@ -209,7 +215,7 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
               '',
               'Note that development scales gently on purpose. An earlier draft used a much steeper curve, which compounded with the type multipliers and the population caps into something like a 110× spread between the best and worst possible colony — which would have made every world but one worthless. Storage and defence are meant to be what levelling buys.',
               '',
-              'Storage is capped per commodity and differs sharply by world type: a Volcanic world holds a great deal of minerals and almost no organics, an Oceanic world the reverse. A store also always has room for at least two hours of what your colony currently makes, so no colony can ever out-produce its own infrastructure however large it grows — and storage grows with Citadel level on top of that.',
+              'Storage is capped per commodity and differs sharply by world type: a Volcanic world holds a great deal of minerals and almost no organics, an Oceanic world the reverse. A store also always has room for at least ${GameClock.format(Planet.minimumTicksOfOutput)} (${Planet.minimumTicksOfOutput} ticks) of what your colony currently makes, so no colony can ever out-produce its own infrastructure however large it grows — and storage grows with Citadel level on top of that.',
               '',
               'Only a shipment pool left completely untouched for days will finally start losing goods, which is the point: your colonies keep earning whether or not you visit them.',
             ],
@@ -225,7 +231,7 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
               '',
               'Drones are a colony product, derived from what the three production tracks make rather than staffed from a track of their own, and they are counted separately from your ship\'s drones. A world that produces nothing produces no drones.',
               '',
-              'Invasion — attacking and capturing a defended world — is available from the planet screen: your drones assault the garrison while the world\'s defences fire back each wave, and a successful breach transfers ownership. The defence, shield and armour figures above describe what the world brings to that fight.',
+              'Invasion — attacking and capturing a defended world — is available from the planet screen: your drones assault the garrison while the world\'s defences fire back each wave. Surviving drones then damage the citadel\'s shields and, once those fall, its armour; the world is taken only when both are broken, and a successful breach transfers ownership. A damaged citadel can be repaired for credits, and NPC factions may invade worlds too. The defence, shield and armour figures above describe what the world brings to that fight.',
             ],
           ),
           const SizedBox(height: 12),
@@ -255,7 +261,7 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
             Icons.warehouse_rounded,
             'Storage',
             [
-              'How much each world can hold at Citadel level 1. Storage grows with level, and is always at least two hours of your own output on top of that.',
+              'How much each world can hold at Citadel level 1. Storage grows with level, and is always at least ${GameClock.format(Planet.minimumTicksOfOutput)} (${Planet.minimumTicksOfOutput} ticks) of your own output on top of that.',
               '',
               'World        Minerals  Organics  Industrial  Drones',
               ..._storageRows(),
@@ -289,7 +295,6 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
             [
               'The following are part of the planet system\'s design and are not playable yet. They are listed so the shape of the system is on the record:',
               '',
-              '• Invasion — attacking and capturing a defended world.',
               '• Colonist transport — carrying colonists from Terra in cargo holds rather than recruiting them at a port.',
               '• Supply routes — a world feeding a nearby port, which would move port prices.',
               '• Scanner module auto-scan on sector entry — there is no Scanner module in the catalogue, so nothing scans a world for free.',
@@ -436,13 +441,21 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
   /// worse from here, because this is where a player goes to find out what is
   /// true.
   List<String> _tierAbilityLines() {
+    final implemented = citadelTierAbilities.values
+        .where((a) => a.status == CitadelAbilityStatus.implemented)
+        .length;
+    final partial = citadelTierAbilities.values
+        .where((a) => a.status == CitadelAbilityStatus.partial)
+        .length;
+    final planned = citadelTierAbilities.values
+        .where((a) => a.status == CitadelAbilityStatus.planned)
+        .length;
     final out = <String>[
       'What each tier unlocks:',
       '',
-      'The table above is what a tier scales. These are what they do. Only '
-          'the first is built: everything else is designed and not yet in the '
-          'game, so it is listed to make the progression visible rather than to '
-          'be planned around.',
+      'The table above is what a tier scales. These are what they do: '
+          '$implemented in game, $partial partial, $planned not yet built. '
+          'Each is marked below.',
       '',
     ];
     for (var level = 1; level <= Planet.levelTitles.length; level++) {
@@ -452,11 +465,26 @@ class PlanetsKnowledgeBaseScreen extends StatelessWidget {
         out.add('${'  $level $title'.padRight(26)}No capability defined.');
         continue;
       }
-      final mark = ability.implemented ? '  (in game)' : '  (not yet built)';
+      final mark = '  ${ability.status.label}';
       out.add('${'  $level $title'.padRight(26)}${ability.name}$mark');
       out.add('      ${ability.summary}');
     }
     return out;
+  }
+
+  /// A live example for the Production section, computed from the model rather
+  /// than typed so a retune cannot make the guide lie.
+  String _productionExample() {
+    final sample = Planet(name: 'Sample', planetType: 'Jungle')
+      ..colonistsMinerals = 5000;
+    final perDay = sample.outputPerDayFor('minerals');
+    final perTick = perDay / GameClock.ticksPerDay;
+    return 'Per-tick output is usually a fraction of a unit. For example, a '
+        'Jungle minerals track staffed with 5,000 colonists yields '
+        '$perDay/day — about ${perTick.toStringAsFixed(2)} per tick — so the '
+        'stored whole number moves only every few ticks. The Resources card '
+        'shows two decimals and includes the fraction not yet banked, which is '
+        'why a working colony can look like a still one.';
   }
 
   /// What each tier confers, read straight off the grant tables.

@@ -33,7 +33,11 @@ void main() {
         maxHull: 40000,
       );
 
-  Player pilot({Map<String, int> cargo = const {'minerals': 500}}) => Player(
+  Player pilot({
+    Map<String, int> cargo = const {'minerals': 500},
+    int drones = 0,
+  }) =>
+      Player(
         name: 'Tester',
         currentSectorId: 7,
         hull: 1000,
@@ -47,6 +51,8 @@ void main() {
         researchPoints: 0,
         faction: FactionClass.trader,
         cargo: cargo,
+        drones: drones,
+        maxDrones: drones,
       );
 
   Future<void> pump(WidgetTester tester, Planet planet, Player player) async {
@@ -160,7 +166,7 @@ void main() {
 
     testWidgets('it is live, and the press commits an invasion',
         (tester) async {
-      await pump(tester, rivalWorld(), pilot());
+      await pump(tester, rivalWorld(), pilot(drones: 100));
 
       final attack = find.widgetWithText(OutlinedButton, 'Attack');
       expect(attack, findsOneWidget,
@@ -177,6 +183,10 @@ void main() {
 
       final logBefore = ActionLogProvider.global.entries.length;
       await tester.tap(attack, warnIfMissed: false);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(find.text('Send Drones'), findsOneWidget,
+          reason: 'the attack previews its expected outcome before committing');
+      await tester.tap(find.text('Send Drones'));
       for (var i = 0; i < 8; i++) {
         await tester.pump(const Duration(milliseconds: 60));
       }
@@ -201,26 +211,19 @@ void main() {
         (tester) async {
       await pump(tester, rivalWorld(), pilot());
 
-      // The reason has to be reachable without a mouse. The default gesture is
-      // a long press, which nobody would guess at on a touch screen — hence
-      // `TooltipTriggerMode.tap` on the control.
-      await tester.tap(find.text('Attack'), warnIfMissed: false);
-      for (var i = 0; i < 8; i++) {
-        await tester.pump(const Duration(milliseconds: 60));
-      }
-
-      // `find.textContaining`, not `find.text`: a tooltip renders as RichText,
-      // so a `byType(Text)` assertion reports "no tooltip" for one plainly open.
-      //
-      // **The wording changed with the feature, and that is the point.** It used
-      // to say "not implemented" and "does nothing". A control that destroys
-      // drones on every press owes the player a warning about the price, which is
-      // a stronger obligation than explaining an absence: the drones are gone
-      // either way, so a player who does not know that cannot make the decision.
-      expect(find.textContaining('lost'), findsOneWidget,
+      // Read the Tooltip widget directly: tapping Attack now opens the
+      // confirmation preview, which covers the tooltip overlay. The message and
+      // the tap trigger are still the contract this guard is about.
+      final tooltip = tester.widget<Tooltip>(find.ancestor(
+        of: find.widgetWithText(OutlinedButton, 'Attack'),
+        matching: find.byType(Tooltip),
+      ));
+      expect(tooltip.triggerMode, TooltipTriggerMode.tap,
+          reason: 'the reason has to be reachable without a mouse');
+      expect(tooltip.message, contains('committed either way'),
           reason: 'the cost of pressing has to be discoverable, not just the '
               'fact that something happens');
-      expect(find.textContaining('not implemented'), findsNothing,
+      expect(tooltip.message, isNot(contains('not implemented')),
           reason:
               'it is implemented now, and saying otherwise would be its own '
               'kind of lie');
@@ -244,6 +247,8 @@ void main() {
 
       expect(find.text('Planetary Base -> Citadel'), findsOneWidget,
           reason: 'the final upgrade has a real cost and needs a real preview');
+      expect(find.textContaining('Shielding (partial)'), findsOneWidget,
+          reason: 'the target tier\'s system and its honest status are shown');
     });
 
     testWidgets('and every earlier tier, one at a time', (tester) async {

@@ -16,10 +16,12 @@
 /// 2. **The garrison fights.** [DroneCombatService] resolves it in waves, and
 ///    the garrison fights at [DroneCombatService.defensiveOdds] because it is
 ///    defending.
-/// 3. **Capture or repelled.** A broken garrison with a surviving invader takes
-///    the world. Nothing here decides whether the world is captured or
-///    destroyed — those are separate questions and the caller's to ask.
+/// 3. **The citadel is broken.** Surviving attacker drones damage the world's
+///    shields and then its armour. A battered world that survives this raid
+///    keeps its owner and its scar; a broken one is captured by the caller.
 library;
+
+import 'dart:math' as math;
 
 import 'package:cosmic_trader/services/drone_combat_service.dart';
 import 'package:cosmic_trader/services/world_defense_service.dart';
@@ -29,8 +31,12 @@ enum InvasionOutcome {
   /// The invader died to the world's guns, or the garrison outlasted it.
   repelled,
 
-  /// The garrison was stripped and the invader survived. **The world still
-  /// stands** — whether it is captured or destroyed is not decided here.
+  /// The garrison was stripped but the citadel still stands. The garrison
+  /// losses and structure damage are permanent, so the next raid meets less.
+  structureHeld,
+
+  /// The garrison was stripped and the citadel's shields and armour are both
+  /// broken. The caller may capture the world.
   breached,
 }
 
@@ -46,6 +52,11 @@ class InvasionPlan {
     required this.worldDronesLost,
     required this.worldDronesRemaining,
     required this.garrisonFought,
+    required this.worldShieldsDamage,
+    required this.worldHullDamage,
+    required this.worldShieldsRemaining,
+    required this.worldHullRemaining,
+    required this.worldVolleys,
   });
 
   final InvasionOutcome outcome;
@@ -68,13 +79,42 @@ class InvasionPlan {
   /// Whether the garrison was committed at all.
   final bool garrisonFought;
 
+  /// Damage the surviving invader dealt to the citadel's shield and armour.
+  final int worldShieldsDamage;
+  final int worldHullDamage;
+
+  /// What is left of the citadel after this raid (never below zero).
+  final int worldShieldsRemaining;
+  final int worldHullRemaining;
+
+  /// How many times the world's defences fired. A world with no garrison still
+  /// fires one opening volley; with a garrison it fires once per wave.
+  final int worldVolleys;
+
   bool get repelled => outcome == InvasionOutcome.repelled;
+  bool get structureHeld => outcome == InvasionOutcome.structureHeld;
   bool get breached => outcome == InvasionOutcome.breached;
+
+  /// True when the Citadel's opening volley destroyed the invader's ship
+  /// before the garrison committed. The committed drones are lost with it.
+  bool get shipDestroyed => repelled && !garrisonFought;
 }
 
 /// Resolves invasions.
 class InvasionService {
   const InvasionService._();
+
+  /// Structural damage dealt to a world's shields/armour per surviving
+  /// attacker drone.
+  ///
+  /// **A balance choice, not a sourced figure.** The TradeWars tables price a
+  /// world's *output*, not what a drone does to a citadel (see
+  /// `citadel-info.md` §XI.5). At 10 per drone: a stock 100-drone pilot
+  /// (1,000 damage) can crack an unlevelled 1,000-armour world; a 6,000-drone
+  /// assault (60,000) breaks a tier-4 Citadel (28,000) in one raid but needs
+  /// several against a tier-7 Zenith (154,000); a battleship's 75,000 drones
+  /// are a threat to any citadel.
+  static const int structureDamagePerDrone = 10;
 
   /// Drones a planetary garrison commits per wave.
   ///
@@ -160,6 +200,8 @@ class InvasionService {
     // volley index rather than a flag is what keeps that true once the world
     // fires more than once.
     var killedAtWave = -1;
+    final initialWorldShields = world.shields < 0 ? 0 : world.shields;
+    final initialWorldHull = world.hull < 0 ? 0 : world.hull;
 
     // 2. The garrison. It defends, so it fights at the defensive rating — the
     //    whole reason the tier-2 grant is worth anything.
@@ -177,7 +219,14 @@ class InvasionService {
       defenderMaxPerAttack: garrisonPerAttack,
     );
 
-    for (var wave = 0; wave < fight.waves.length; wave++) {
+    // A world with no garrison still has its guns: the Quasar Cannon's opening
+    // volley does not depend on a drone screen existing. (Before this, zero
+    // garrison waves meant the firepower loop ran zero times, so an empty
+    // world with a levelled Citadel could not even scratch an attacker.)
+    final waves = fight.waves.length;
+    final volleys = waves == 0 ? 1 : waves;
+
+    for (var wave = 0; wave < volleys; wave++) {
       final againstShields = world.firepower < attackerShieldsLeft
           ? world.firepower
           : attackerShieldsLeft;
@@ -199,20 +248,56 @@ class InvasionService {
       return InvasionPlan(
         outcome: InvasionOutcome.repelled,
         drones: null,
-        attackerDronesLost: 0,
-        attackerDronesRemaining: attackerDrones,
+        // The ship is destroyed before the garrison engages, and the drones
+        // committed to the assault go with it. Reporting zero losses here made
+        // "Invasion will be repelled" read as a free raid.
+        attackerDronesLost: attackerDrones,
+        attackerDronesRemaining: 0,
         attackerShieldsDamage: totalShieldDamage,
         attackerHullDamage: totalHullDamage,
         worldDronesLost: 0,
         worldDronesRemaining: garrison,
         garrisonFought: killedAtWave > 0,
+        worldShieldsDamage: 0,
+        worldHullDamage: 0,
+        worldShieldsRemaining: initialWorldShields,
+        worldHullRemaining: initialWorldHull,
+        worldVolleys: killedAtWave + 1,
       );
     }
 
+    if (!fight.attackerWon) {
+      return InvasionPlan(
+        outcome: InvasionOutcome.repelled,
+        drones: fight,
+        attackerDronesLost: fight.attackerLost,
+        attackerDronesRemaining: fight.attackerRemaining,
+        attackerShieldsDamage: totalShieldDamage,
+        attackerHullDamage: totalHullDamage,
+        worldDronesLost: fight.defenderLost,
+        worldDronesRemaining: fight.defenderRemaining,
+        garrisonFought: true,
+        worldShieldsDamage: 0,
+        worldHullDamage: 0,
+        worldShieldsRemaining: initialWorldShields,
+        worldHullRemaining: initialWorldHull,
+        worldVolleys: volleys,
+      );
+    }
+
+    // The garrison is beaten: surviving drones hit shields, then armour.
+    final structureDamage = fight.attackerRemaining * structureDamagePerDrone;
+    final shieldsDamage = math.min(structureDamage, initialWorldShields);
+    final shieldsRemaining = initialWorldShields - shieldsDamage;
+    final hullDamage =
+        math.min(structureDamage - shieldsDamage, initialWorldHull);
+    final hullRemaining = initialWorldHull - hullDamage;
+    final structureBroken = shieldsRemaining <= 0 && hullRemaining <= 0;
+
     return InvasionPlan(
-      outcome: fight.defenderHeld
-          ? InvasionOutcome.repelled
-          : InvasionOutcome.breached,
+      outcome: structureBroken
+          ? InvasionOutcome.breached
+          : InvasionOutcome.structureHeld,
       drones: fight,
       attackerDronesLost: fight.attackerLost,
       attackerDronesRemaining: fight.attackerRemaining,
@@ -221,6 +306,11 @@ class InvasionService {
       worldDronesLost: fight.defenderLost,
       worldDronesRemaining: fight.defenderRemaining,
       garrisonFought: true,
+      worldShieldsDamage: shieldsDamage,
+      worldHullDamage: hullDamage,
+      worldShieldsRemaining: shieldsRemaining,
+      worldHullRemaining: hullRemaining,
+      worldVolleys: volleys,
     );
   }
 }

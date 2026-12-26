@@ -6,6 +6,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:cosmic_trader/data/models/faction.dart';
 import 'package:cosmic_trader/data/models/game_settings.dart';
 import 'package:cosmic_trader/data/models/npc_ship.dart';
+import 'package:cosmic_trader/data/models/planet.dart';
 import 'package:cosmic_trader/data/models/player.dart';
 import 'package:cosmic_trader/data/models/port.dart';
 import 'package:cosmic_trader/data/models/sector.dart';
@@ -871,6 +872,30 @@ void main() {
     await tester.pump(const Duration(seconds: 1));
   });
 
+  testWidgets('settings supply the planet economy rules to the runtime',
+      (tester) async {
+    final settingsStorage = _FakeSettingsStorage()
+      ..stored = GameSettings.defaults().copyWith(
+        planetProductionMultiplier: 2.0,
+        persistentWorldMode: true,
+      );
+    SettingsStorage.instanceForTest = settingsStorage;
+    addTearDown(() {
+      SettingsStorage.instanceForTest = null;
+      PlanetEconomy.resetForTest();
+    });
+
+    await pumpShell(tester, const Size(1600, 900));
+    await tester.pump();
+
+    expect(PlanetEconomy.productionMultiplier, 2.0);
+    expect(PlanetEconomy.persistentWorldMode, isTrue);
+    expect(Planet.constructionLengthFor(1),
+        Planet.persistentLevelConstructionTicks[1]);
+
+    await unmountShell(tester);
+  });
+
   testWidgets(
       'the fog toggle drives the Galaxy Map and persists through the shell',
       (WidgetTester tester) async {
@@ -904,15 +929,16 @@ void main() {
     await unmountShell(tester);
   });
 
-  testWidgets('pre-run cargo handling sells what it can and donates the rest',
+  testWidgets(
+      'pre-run cargo handling sells what it can, keeps colonists, and donates the rest',
       (WidgetTester tester) async {
     final harness = await pumpExploreShell(
       tester,
       size: const Size(1600, 900),
       openExplore: false,
       player: _makePlayer(
-        cargo: const {'food': 5, 'industrial': 5},
-        cargoUsed: 10,
+        cargo: const {'food': 5, 'industrial': 5, 'colonists': 2},
+        cargoUsed: 12,
       ),
       sectors: [
         Sector(
@@ -965,8 +991,10 @@ void main() {
     // industrial cargo was donated into its supply.
     expect(home.getDemand('food'), 0);
     expect(home.getSupply('industrial'), 5);
-    // The run then traded normally; the donated goods are not aboard.
+    // The run then traded normally; the donated goods are not aboard, but
+    // colonists are not a commodity and stay in the hold.
     expect(harness.storage.lastSaved!.cargo['industrial'], isNull);
+    expect(harness.storage.lastSaved!.cargo['colonists'], 2);
     expect(find.text('Trade Run Report'), findsOneWidget);
     expect(tester.takeException(), isNull);
 

@@ -9,8 +9,7 @@ import 'package:flutter_test/flutter_test.dart';
 /// noticed.
 ///
 /// The spine was built that way — `levelUp` writes `defenseLevel`,
-/// `maxHull`/`hull` and `maxShield`/`shield` — but nothing asserted it, while the
-/// ability table beside it (`citadelAbilities`) has no readers at all. So the
+/// `maxHull`/`hull` and `maxShield`/`shield` — but nothing asserted it. So the
 /// premise of the invasion work, "reuse the port engine", was an inherited claim
 /// rather than a checked fact. These are the checks.
 void main() {

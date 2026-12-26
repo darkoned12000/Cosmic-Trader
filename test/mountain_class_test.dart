@@ -81,10 +81,10 @@ void main() {
   });
 
   group('Mountain is wired into every table a world type needs', () {
-    // A half-added type is worse than a missing one. `PlanetClassTuning`
-    // resolves an unknown class to a private `_unknownSpec` that produces
-    // *nothing at all*, and `_baseStorage` falls back to a flat 50,000 — both
-    // silent, neither an error. So the check that a type is complete has to be
+    // A half-added type is worse than a missing one. `classSpecFor` resolves an
+    // unknown class to `_unknownPlanetClassSpec` that produces *nothing at all*,
+    // and `_baseStorage` falls back to a flat 50,000 — both silent, neither an
+    // error. So the check that a type is complete has to be
     // made explicitly, and `planet_class_test` already does it for the class,
     // multiplier and atmosphere tables. This covers the two the model reads
     // through fallbacks: the storage row and the image pool.
@@ -92,12 +92,13 @@ void main() {
       final row = Planet.baseStorageByType['Mountain'];
       expect(row, isNotNull,
           reason: 'falls back to a flat [50000,50000,50000]');
-      // Must agree with the spec's declared storageCap, as Desert's does. Two
-      // storage tables that can disagree is the trap this pair exists to close.
-      final spec = planetClasses['Mountain']!;
-      expect(row![0], spec.ore.storageCap);
-      expect(row[1], spec.organics.storageCap);
-      expect(row[2], spec.equipment.storageCap);
+      // `Planet.baseStorageByType` is now the single storage table; the old
+      // duplicate `ProductSpec.storageCap` was removed so the two cannot drift.
+      expect(row, [200000, 200000, 100000]);
+      final planet = Planet(name: 'M', planetType: 'Mountain');
+      expect(planet.maxMinerals, row![0]);
+      expect(planet.maxOrganics, row[1]);
+      expect(planet.maxIndustrial, row[2]);
     });
 
     test('it has images, and the files are the ones on disk', () {

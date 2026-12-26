@@ -105,6 +105,17 @@ class GameSettings {
   /// lives here because [GameSettings] is the one persisted settings object.
   final double constructionTimeScale;
 
+  /// Multiplier applied to every planet's goods and drone output.
+  ///
+  /// 1.0 keeps the stock TradeWars 2002 figures. This is one rule with two
+  /// possible authorities: single-player reads it from this local settings
+  /// object, and a future multiplayer server owns it for the whole universe.
+  final double planetProductionMultiplier;
+
+  /// When true, Citadel upgrades use the persistent-world day-scale timetable
+  /// and ignore the local single-player construction speed presets.
+  final bool persistentWorldMode;
+
   // --- Video ---
   final bool fullscreen;
   final double windowScale;
@@ -182,6 +193,8 @@ class GameSettings {
     this.tacticalDisplaySpeed = 0.5,
     this.fogOfWar = true,
     this.constructionTimeScale = 1.0,
+    this.planetProductionMultiplier = 1.0,
+    this.persistentWorldMode = false,
     this.fullscreen = false,
     this.windowScale = 0.75,
     this.resolutionWidth = 1280,
@@ -231,6 +244,8 @@ class GameSettings {
       npcStartingCredits: 10000,
       tacticalDisplaySpeed: 0.5,
       constructionTimeScale: 1.0,
+      planetProductionMultiplier: 1.0,
+      persistentWorldMode: false,
       fullscreen: false,
       windowScale: 0.75,
       resolutionWidth: 1280,
@@ -289,6 +304,8 @@ class GameSettings {
     double? tacticalDisplaySpeed,
     bool? fogOfWar,
     double? constructionTimeScale,
+    double? planetProductionMultiplier,
+    bool? persistentWorldMode,
     bool? fullscreen,
     double? windowScale,
     int? resolutionWidth,
@@ -343,6 +360,9 @@ class GameSettings {
       fogOfWar: fogOfWar ?? this.fogOfWar,
       constructionTimeScale:
           constructionTimeScale ?? this.constructionTimeScale,
+      planetProductionMultiplier:
+          planetProductionMultiplier ?? this.planetProductionMultiplier,
+      persistentWorldMode: persistentWorldMode ?? this.persistentWorldMode,
       fullscreen: fullscreen ?? this.fullscreen,
       windowScale: windowScale ?? this.windowScale,
       resolutionWidth: resolutionWidth ?? this.resolutionWidth,
@@ -397,6 +417,8 @@ class GameSettings {
       'tacticalDisplaySpeed': tacticalDisplaySpeed,
       'fogOfWar': fogOfWar,
       'constructionTimeScale': constructionTimeScale,
+      'planetProductionMultiplier': planetProductionMultiplier,
+      'persistentWorldMode': persistentWorldMode,
       'fullscreen': fullscreen,
       'windowScale': windowScale,
       'resolutionWidth': resolutionWidth,
@@ -471,6 +493,9 @@ class GameSettings {
       // preference that reset to Standard on every launch.
       constructionTimeScale:
           (json['constructionTimeScale'] as num?)?.toDouble() ?? 1.0,
+      planetProductionMultiplier:
+          (json['planetProductionMultiplier'] as num?)?.toDouble() ?? 1.0,
+      persistentWorldMode: json['persistentWorldMode'] as bool? ?? false,
       fullscreen: json['fullscreen'] as bool? ?? false,
       windowScale: (json['windowScale'] as num?)?.toDouble() ?? 0.75,
       resolutionWidth: json['resolutionWidth'] as int? ?? 1280,

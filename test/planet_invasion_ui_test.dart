@@ -42,7 +42,11 @@ void main() {
   });
 
   /// A levelled, garrisoned world owned by someone else.
-  Planet contestedWorld({int garrison = 20000}) {
+  Planet contestedWorld({
+    int garrison = 20000,
+    double shield = 0,
+    double hull = 1000,
+  }) {
     final p = Planet(
       id: 'w1',
       name: 'Ossian Reach',
@@ -50,6 +54,10 @@ void main() {
       level: 3,
       scanned: true,
       owner: FactionClass.duran,
+      shield: shield,
+      maxShield: shield,
+      hull: hull,
+      maxHull: hull,
     );
     // **Stock first, then the garrison.** `assignGarrison` clamps to
     // `storedDrones`, and a fresh `Planet` has none -- so garrisoning before
@@ -72,9 +80,8 @@ void main() {
     return p;
   }
 
-  Future<Planet> pumpAndAttack(
+  Future<void> pumpPlanetScreen(
     WidgetTester tester, {
-    required Planet planet,
     required int drones,
     int hull = 100000,
     int shields = 100000,
@@ -109,6 +116,18 @@ void main() {
     for (var i = 0; i < 14; i++) {
       await tester.pump(const Duration(milliseconds: 60));
     }
+  }
+
+  Future<Planet> pumpAndAttack(
+    WidgetTester tester, {
+    required Planet planet,
+    required int drones,
+    int hull = 100000,
+    int shields = 100000,
+    bool closeResultDialog = true,
+  }) async {
+    await pumpPlanetScreen(tester,
+        drones: drones, hull: hull, shields: shields);
 
     final attack = find.widgetWithIcon(
         OutlinedButton, Icons.local_fire_department_rounded);
@@ -122,17 +141,89 @@ void main() {
     );
 
     await tester.tap(attack);
+    await tester.pump(const Duration(milliseconds: 60));
+    final send = find.text('Send Drones');
+    expect(send, findsOneWidget,
+        reason: 'precondition: the confirmation dialog appears first');
+    await tester.tap(send);
     for (var i = 0; i < 8; i++) {
       await tester.pump(const Duration(milliseconds: 60));
     }
     // Dismiss the result dialog so any second tap would be on the button again.
-    if (find.text('Close').evaluate().isNotEmpty) {
+    if (closeResultDialog && find.text('Close').evaluate().isNotEmpty) {
       await tester.tap(find.text('Close'));
       await tester.pump(const Duration(milliseconds: 60));
     }
 
     return store.snapshot().firstWhere((s) => s.id == 7).planets.single;
   }
+
+  testWidgets('the planet artwork is 50% larger and keeps its aspect ratio',
+      (tester) async {
+    final planet = Planet(
+      id: 'w-image',
+      name: 'Eden',
+      planetType: 'Terran',
+      scanned: true,
+      imagePath: 'assets/images/planets/Terran_World_1.gif',
+    );
+    store = FaithfulUniverse([
+      Sector(
+          id: 7,
+          name: 'Kronos Reach',
+          x: 0,
+          y: 0,
+          warpRoutes: const [],
+          planets: [planet])
+    ]);
+    UniverseStorage.instanceForTest = store;
+
+    await pumpPlanetScreen(tester, drones: 100);
+
+    final imageFinder = find.byWidgetPredicate(
+      (w) =>
+          w is Image &&
+          w.image is AssetImage &&
+          (w.image as AssetImage)
+              .assetName
+              .startsWith('assets/images/planets/'),
+    );
+    expect(imageFinder, findsOneWidget);
+    final image = tester.widget<Image>(imageFinder);
+    expect(image.height, 150,
+        reason: 'the artwork grew from 100px to 150px (50% larger)');
+    expect(image.fit, BoxFit.contain,
+        reason: 'BoxFit.contain scales uniformly, so the GIF is not distorted');
+  });
+
+  testWidgets('an unclaimed world offers Claim, not Attack', (tester) async {
+    final planet = Planet(
+      id: 'w2',
+      name: 'Freehold',
+      planetType: 'Terran',
+      scanned: true,
+      storedDrones: 27,
+    );
+    store = FaithfulUniverse([
+      Sector(
+          id: 7,
+          name: 'Kronos Reach',
+          x: 0,
+          y: 0,
+          warpRoutes: const [],
+          planets: [planet])
+    ]);
+    UniverseStorage.instanceForTest = store;
+
+    await pumpPlanetScreen(tester, drones: 100);
+
+    expect(find.text('Claim'), findsOneWidget);
+    expect(
+        find.widgetWithIcon(
+            OutlinedButton, Icons.local_fire_department_rounded),
+        findsNothing,
+        reason: 'why attack a world that can be claimed for free?');
+  });
 
   testWidgets('the button is live and a raid costs drones on both sides',
       (tester) async {
@@ -237,6 +328,42 @@ void main() {
             'a negative hull is a nonsense figure on the HUD and then every '
             'damage calculation reads from it');
     expect(p.shields, greaterThanOrEqualTo(0));
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+      'a raid can break the garrison while the citadel holds, and the damage persists',
+      (tester) async {
+    final planet = contestedWorld(garrison: 1000, shield: 5000, hull: 50000);
+    store = FaithfulUniverse([
+      Sector(
+          id: 7,
+          name: 'Kronos Reach',
+          x: 0,
+          y: 0,
+          warpRoutes: const [],
+          planets: [planet])
+    ]);
+    UniverseStorage.instanceForTest = store;
+
+    final after = await pumpAndAttack(
+      tester,
+      planet: planet,
+      drones: 3000,
+      closeResultDialog: false,
+    );
+
+    expect(after.owner, FactionClass.duran,
+        reason: 'the garrison is broken but the citadel still stands');
+    expect(after.storedDrones, 0);
+    expect(after.garrisonDrones, 0);
+    expect(after.shield, 0);
+    expect(after.hull, lessThan(50000),
+        reason: 'the surviving drones scarred the citadel armour');
+    expect(find.text('Citadel held'), findsOneWidget);
+
+    await tester.tap(find.text('Close'));
+    await tester.pump(const Duration(milliseconds: 60));
     expect(tester.takeException(), isNull);
   });
 
